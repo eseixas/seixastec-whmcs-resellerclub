@@ -1,0 +1,7 @@
+{
+    "name": "seixastec/whmcs-resellerclub",
+    "description": "Addon e módulo de provisionamento ResellerClub para WHMCS. Dependências só para os testes.",
+    "license": "proprietary",
+    "require": {"php": ">=8.1", "ext-curl": "*", "ext-simplexml": "*"},
+    "require-dev": {"illuminate/database": "*", "illuminate/events": "*"}
+}
