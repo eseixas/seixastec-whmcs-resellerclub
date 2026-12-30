@@ -23,6 +23,7 @@
     color: var(--rc-text);
     line-height: 1.45;
     font-size: 14px;
+    text-align: left;
 }
 .rc-pwd-card *, .rc-pwd-card *::before, .rc-pwd-card *::after { box-sizing: border-box; }
 .rc-pwd-head {
@@ -99,6 +100,7 @@
     cursor: pointer;
     text-decoration: none;
     white-space: nowrap;
+    text-align: center;
     transition: background-color 0.15s ease, border-color 0.15s ease;
 }
 .rc-pwd-btn:hover { text-decoration: none; }

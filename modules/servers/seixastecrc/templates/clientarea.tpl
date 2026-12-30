@@ -36,6 +36,7 @@
     font-size: 14px;
     max-width: 100%;
     box-sizing: border-box;
+    text-align: left;
 }
 .rc-wrap *, .rc-wrap *::before, .rc-wrap *::after {
     box-sizing: border-box;
@@ -116,6 +117,7 @@
     cursor: pointer;
     text-decoration: none;
     white-space: nowrap;
+    text-align: center;
     transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
     vertical-align: middle;
 }
