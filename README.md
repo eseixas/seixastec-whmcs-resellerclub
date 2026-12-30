@@ -1,8 +1,8 @@
 ---
 title: Addon SeixasTec ResellerClub para WHMCS
 date: 2026-12-29
-versao: 1.1.1
-status: 1.1.1 instalada em produção; contratação e renovação ainda sem teste na API real
+versao: 1.2.0
+status: 1.2.0 instalada em produção; criar caixa, senhas, contratação e renovação ainda sem teste na API real
 tags: [whmcs, resellerclub, addon]
 ---
 # Addon SeixasTec ResellerClub
@@ -10,7 +10,7 @@ tags: [whmcs, resellerclub, addon]
 Um pacote com duas partes: o addon (`modules/addons/seixastecrc`) e o módulo de provisionamento (`modules/servers/seixastecrc`). Código próprio, escrito a partir da documentação pública da ResellerClub e do WHMCS.
 
 > [!warning] Contratação e renovação ainda sem teste na API real
-> Em produção só foram conferidas consultas de clientes, domínios e serviços, a movimentação de um domínio e o botão do painel, aberto pelo titular. Os testes automáticos simulam a API da ResellerClub e a do WHMCS. O primeiro uso deve seguir a ordem de [Validação](#validação), começando pelas telas de leitura.
+> Em produção só foram conferidas consultas de clientes, domínios e serviços, a movimentação de um domínio, a listagem de contas de e-mail e, na 1.1.1, o botão do painel, aberto pelo titular. Na 1.2.0, criar encaminhamento, mudar destinos, suspender, reativar e excluir foram feitos na API real com uma conta só de encaminhamento; criar caixa, redefinir e trocar senha, não. Os testes automáticos simulam a API da ResellerClub e a do WHMCS. O primeiro uso deve seguir a ordem de [Validação](#validação), começando pelas telas de leitura.
 
 ## Documentação
 
@@ -28,7 +28,7 @@ Um pacote com duas partes: o addon (`modules/addons/seixastecrc`) e o módulo de
 | --- | --- |
 | RC & LB Tools | Abas Início, Clientes, Domínios e Preços de TLD, ganchos de cliente e cron |
 | RCM Core Console | Abas Produtos e Serviços, preços, modelo de boas-vindas, widget |
-| Enterprise/Business Email | Módulo de provisionamento |
+| Enterprise/Business Email | Módulo de provisionamento e gerenciamento das contas na área do cliente |
 | Cloud Hosting | Módulo de provisionamento, com CPU e RAM adicionais |
 | Reseller Bulk Hosting | Módulo de provisionamento (Linux, EUA e Índia) |
 
@@ -39,6 +39,7 @@ Um pacote com duas partes: o addon (`modules/addons/seixastecrc`) e o módulo de
 | Consulta de disponibilidade (API Whois Server) | O WHMCS já consulta pelo registrador: Domain Pricing > Lookup Provider |
 | Mover domínios entre sub-revendas | A conta usa clientes diretos; não encontrei esse uso |
 | Sobrescrever nameservers | Está desligado hoje e o WHMCS tem nameservers padrão |
+| Resposta automática, catch-all, listas, aliases e armazenamento extra de e-mail | Fora da 1.2.0 |
 | Remover CPU/RAM adicional | A documentação não descreve o campo com o ID do adicional |
 | Trocar o plano de Cloud Hosting | Não localizei método na API |
 | Trocar o plano de Reseller Hosting | A API exige um prazo novo em meses inteiros ([documentação](https://manage.resellerclub.com/kb/answer/1322)), e o WHMCS cobra só a diferença até o vencimento: a revenda pagaria os meses a mais |
@@ -65,14 +66,18 @@ Um pacote com duas partes: o addon (`modules/addons/seixastecrc`) e o módulo de
 - O plano de cada pedido fica no vínculo. O addon não troca plano: o Change Package é recusado antes de qualquer compra. Troque pelo painel da ResellerClub e refaça o vínculo. Para o cliente não pagar por um upgrade que o módulo recusa, não ofereça upgrade entre planos de hospedagem no WHMCS.
 - Os vínculos pertencem a uma revenda e a um ambiente (produção ou teste). Se o registrador passar a usar outra, o addon para; veja [Troca de revenda](#troca-de-revenda).
 - Se o vencimento já avançou na ResellerClub, a próxima tentativa encerra a pendência sem comprar de novo.
-- O acesso único abre a conta inteira do cliente na ResellerClub e só funciona com o serviço **Active** no WHMCS e para o titular do cliente. Usuário convidado é recusado, mesmo com a permissão de acesso único (`productsso`), e vê só um aviso de falha; o motivo fica no Activity Log. O botão fica só na página do serviço, na área do cliente, e não depende de servidor associado.
+- O acesso único existe só nos serviços de hospedagem. Ele abre a conta inteira do cliente na ResellerClub e só funciona com o serviço **Active** no WHMCS e para o titular do cliente. Usuário convidado é recusado, mesmo com a permissão de acesso único (`productsso`), e vê só um aviso de falha; o motivo fica no Activity Log. O botão fica só na página do serviço, na área do cliente, e não depende de servidor associado.
+- Nos serviços de e-mail, o titular gerencia as contas na própria página do serviço: caixas, senhas, suspensão, exclusão e encaminhamentos. O painel da ResellerClub não abre, nem por envio manual do formulário. Usuário convidado não vê a lista nem executa ações.
+- Criar caixa usa só as vagas contratadas. Sem vaga, o cliente é orientado a contratar mais pelo WHMCS; essa tela nunca compra na API. Conta só de encaminhamento não ocupa vaga.
+- A senha redefinida aparece uma única vez, na resposta do envio, sem cache. Senhas não vão para log, sessão, banco nem endereço. O Activity Log registra quem fez cada ação e em qual conta.
+- Cada formulário das contas vale para um envio: recarregar a página não repete a ação. Se a ResellerClub não confirmar, o cliente é avisado para conferir a lista antes de tentar de novo.
 - Cada serviço guarda o número do pedido e o cliente dono. Se o serviço mudar de cliente no WHMCS, o acesso ao painel e as operações param até você reconciliar o dono.
 - Antes de cada operação e de mostrar dados do pedido, o addon confere na ResellerClub se ele ainda está na conta do cliente. Se saiu, ou se a consulta falhar, a operação para.
 - Os parâmetros recebidos do WHMCS são comparados com o cadastro atual do serviço. Se o cliente, o produto, o domínio ou as opções mudaram nesse meio-tempo, nada é enviado.
 - Se o plano do produto mudou depois de uma contratação sem confirmação, a tela pede qual plano o pedido tem na ResellerClub antes de vincular.
 - Pedido que pode ser de uma contratação sem confirmação só pode ser vinculado ao serviço dessa contratação.
 - Repetir uma contratação já concluída devolve sucesso sem comprar de novo, enquanto o serviço estiver pendente no WHMCS.
-- A senha do cliente no WHMCS nunca é enviada à ResellerClub. A conta criada pelo addon recebe uma senha aleatória, e o acesso é pelo botão do serviço.
+- A senha do cliente no WHMCS nunca é enviada à ResellerClub. A conta criada pelo addon recebe uma senha aleatória, e o cliente usa a página do serviço.
 - Preço recebido que não seja um número positivo é tratado como ausente: o período não é gravado. Nos produtos, o período só vale com preço de contratação e de renovação, em todas as faixas de contas. Preço que vire zero na conversão para outra moeda interrompe a sincronização.
 - Transferência com outro cadastro em aberto do mesmo domínio no WHMCS não é ativada sozinha: os dois seriam cobrados. Cancele o repetido.
 - Domínio ativo em mais de um cliente do WHMCS não é movido nem recebe serviço até sobrar um só cadastro ativo.
@@ -94,14 +99,14 @@ Requisitos: PHP 8.1 ou superior e registrador ResellerClub ativo no WHMCS, com c
 O zip não fica no repositório. Gere-o a partir da tag, já com o que vai para o servidor:
 
 ```bash
-git archive --format=zip -o seixastecrc-1.1.1.zip v1.1.1 modules README.md
+git archive --format=zip -o seixastecrc-1.2.0.zip v1.2.0 modules README.md
 ```
 
 ```bash
 # No servidor do WHMCS. Ajuste os três valores.
 WHMCS=/home/USUARIO/public_html/billing
 BANCO=NOME_DO_BANCO
-PACOTE=/root/seixastecrc-1.1.1.zip
+PACOTE=/root/seixastecrc-1.2.0.zip
 
 set -euo pipefail
 php -v | head -1
@@ -129,7 +134,7 @@ Depois, no WHMCS: Configuration > System Settings > Addon Modules, ative **Seixa
 
 ## Atualização
 
-Para quem já tem o addon instalado. Não desative o addon: a troca é só de arquivos, e da 1.1.0 para a 1.1.1 não há mudança no banco. Gere o zip como na instalação.
+Para quem já tem o addon instalado. Não desative o addon: a troca é só de arquivos, e da 1.1.1 para a 1.2.0 não há mudança no banco. Gere o zip como na instalação.
 
 `GUARDA` precisa ficar no mesmo sistema de arquivos do WHMCS e fora da pasta pública do site. As duas versões são preparadas e conferidas ali; se algo falhar até esse ponto, o site não foi tocado. A troca só move pastas.
 
@@ -137,7 +142,7 @@ Para quem já tem o addon instalado. Não desative o addon: a troca é só de ar
 # No servidor do WHMCS, como root e na mesma sessão. Ajuste os três valores.
 WHMCS=/home/USUARIO/public_html/billing
 GUARDA=/home/USUARIO
-PACOTE=/root/seixastecrc-1.1.1.zip
+PACOTE=/root/seixastecrc-1.2.0.zip
 TROCA="$GUARDA/seixastecrc-troca-$(date +%Y%m%d-%H%M%S)"
 echo "Pasta desta troca: $TROCA"
 
@@ -157,7 +162,7 @@ mkdir -m 700 "$TROCA"
 unzip -tq "$PACOTE"
 unzip -q "$PACOTE" 'modules/*' -d "$TROCA/nova"
 test -f "$TROCA/nova/modules/servers/seixastecrc/seixastecrc.php"
-grep "'version' => '1.1.1'" "$TROCA/nova/modules/addons/seixastecrc/seixastecrc.php" # a versão do pacote
+grep "'version' => '1.2.0'" "$TROCA/nova/modules/addons/seixastecrc/seixastecrc.php" # a versão do pacote
 chown -R --reference="$WHMCS/configuration.php" "$TROCA/nova/modules"
 
 # 3. Copiar e conferir a versão atual
@@ -216,7 +221,8 @@ Depois de validar a versão nova, a pasta da troca pode ser apagada.
 3. Aba **Preços de TLD**: confira um `.com` com o painel antes de aplicar.
 4. Campo **Preço de produto na API**: a documentação não diz se o valor é mensal ou total. Abra a aba Produtos (ela consulta os preços e para, pedindo a escolha) e compare um plano de 12 meses do painel com o valor de `products/customer-price.json` no Module Log. Até você escolher, os preços de produto ficam bloqueados.
 5. Aba **Produtos**: crie um plano. Ele nasce oculto; revise preço e nome antes de publicar.
-6. Faça a primeira contratação com um pedido de baixo valor. Ela gera cobrança real no saldo da ResellerClub.
+6. Contas de e-mail, como titular, em um serviço de e-mail ativo: crie um encaminhamento temporário (não ocupa vaga), adicione e remova um destino, suspenda, reative e exclua. Se houver vaga, crie também uma caixa temporária, troque e redefina a senha, entre no webmail e exclua a caixa. Compare cada passo com o painel e confira se o Module Log e o Activity Log não mostram senha.
+7. Faça a primeira contratação com um pedido de baixo valor. Ela gera cobrança real no saldo da ResellerClub.
 
 > [!danger] Um módulo por função
 > Antes de ligar uma automação aqui, desligue a equivalente no RC & LB Tools ou no RCM Core Console. Com as duas ligadas, clientes e preços são gravados em dobro.
@@ -292,7 +298,8 @@ php tests/run.php
 ## Não verificado
 
 - Contratação, renovação e encerramento de serviço na API real.
-- A recusa do painel a um usuário convidado, em um WHMCS real.
+- A recusa do painel e das contas de e-mail a um usuário convidado, em um WHMCS real.
+- Contas de e-mail: criar caixa, redefinir senha e trocar senha na API real. A documentação não informa a unidade do espaço (tratada como KB), o nome do campo da senha redefinida (são aceitos só `newPassword`, `newPasswd`, `password` e `passwd`; se vier outro, o Activity Log mostra os nomes recebidos), a resposta da busca em um pedido sem contas (presumida igual à da página além do fim, vista na API real), as regras de senha nem se a caixa guarda cópia do que encaminha.
 - Situações que a ResellerClub devolve em cada operação. Só `Success` ou `true` contam como concluído; qualquer outra vira pendência para você conferir.
 - Se o WHMCS mantém o ID do item ao dividir e juntar faturas. A documentação diz que os itens são movidos, sem citar o ID. Teste com duas faturas antes de usar essas funções; se o ID mudar, o Renew pode ser recusado ou repetir uma cobrança já usada.
 - Se a consulta de saldo aceita a própria revenda.

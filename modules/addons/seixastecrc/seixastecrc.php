@@ -14,7 +14,7 @@ function seixastecrc_config()
     return [
         'name' => 'SeixasTec ResellerClub',
         'description' => 'Clientes, domínios, preços, e-mail, cloud e revenda da ResellerClub. Usa as credenciais do registrador ResellerClub do WHMCS.',
-        'version' => '1.1.1',
+        'version' => '1.2.0',
         'author' => 'SeixasTec',
         'language' => 'portuguese-br',
         'fields' => [
@@ -25,7 +25,7 @@ function seixastecrc_config()
             'painel' => ['FriendlyName' => 'Painel do cliente', 'Type' => 'text', 'Size' => 50, 'Default' => 'https://manage.resellerclub.com', 'Description' => 'Endereço usado no acesso único'],
             'saldo' => $sim('Consultar saldo', 'A documentação da API só descreve esta consulta para sub-revendas. Ligue, compare com o painel e deixe ligado apenas se o valor for o mesmo'),
             'saldo_minimo' => ['FriendlyName' => 'Saldo mínimo', 'Type' => 'text', 'Size' => 10, 'Description' => 'Avisa os administradores abaixo deste valor. Depende de Consultar saldo. Vazio desliga.'],
-            'sinc_clientes' => $sim('Sincronizar clientes', 'Cria e atualiza na ResellerClub os clientes criados e editados no WHMCS. A senha não é enviada: a conta recebe uma aleatória e o acesso é pelo botão do serviço'),
+            'sinc_clientes' => $sim('Sincronizar clientes', 'Cria e atualiza na ResellerClub os clientes criados e editados no WHMCS. A senha não é enviada: a conta recebe uma aleatória e o cliente gerencia tudo pela página do serviço'),
             'excluir_clientes' => $sim('Excluir clientes', 'Exclui na ResellerClub, no cron diário, o cliente excluído no WHMCS. Não tem volta'),
             'cloud_manual' => $sim('Cloud Hosting sem renovação automática', 'Confirmo que a renovação automática está desligada na ResellerClub, na conta e nos pedidos de Cloud Hosting. A API não permite desligá-la. Sem isto, o addon não contrata nem renova Cloud Hosting'),
             'usar_promo' => $sim('Aplicar promoções de TLD', 'Usa o preço promocional no primeiro ano de registro'),

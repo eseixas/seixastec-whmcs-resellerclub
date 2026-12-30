@@ -11,6 +11,7 @@ class ApiException extends \RuntimeException
 /** Cliente da HTTP API legada: https://manage.resellerclub.com/kb/answer/744 */
 class Api
 {
+    private const REDEFINIR = 'mail/user/reset-password.json'; // a resposta traz a senha nova
     private $transporte;
 
     /** @param callable|null $transporte fn(string $metodo, string $url, string $corpo): [int $http, string $resposta] */
@@ -72,7 +73,22 @@ class Api
             return $r;
         }
         // O texto da resposta pode repetir a senha ou a chave: fica só no log, onde os segredos são ocultados.
-        throw new ApiException('A ResellerClub não confirmou a conclusão. Confira no painel antes de repetir.', 0);
+        throw new ApiException('A ResellerClub não confirmou a conclusão. Confira no painel antes de repetir.' . ($caminho === self::REDEFINIR ? ' Campos recebidos: ' . self::campos($r) . '.' : ''), 0);
+    }
+
+    /** Só os nomes dos campos de uma resposta, para diagnosticar um formato novo sem registrar valores. */
+    public static function campos(mixed $r): string
+    {
+        $nomes = [];
+        $percorrer = function (array $dados, string $pai) use (&$percorrer, &$nomes) {
+            foreach ($dados as $nome => $valor) {
+                $nome = is_int($nome) ? '[]' : (preg_match('/^[A-Za-z][A-Za-z_-]{0,39}$/D', $nome) ? $nome : '?'); // nome fora do comum pode ser um valor
+                $nomes["$pai$nome"] = true;
+                is_array($valor) && $percorrer($valor, "$pai$nome.");
+            }
+        };
+        is_array($r) && $percorrer($r, '');
+        return implode(', ', array_slice(array_keys($nomes), 0, 30)) ?: 'nenhum';
     }
 
     /** Percorre todas as páginas de um método search.json. Se a lista mudar no meio, um registro pode trocar de página e sumir: recusa. */
@@ -132,26 +148,28 @@ class Api
         $url = 'https://' . ($this->teste ? 'test.' : '') . 'httpapi.com/api/' . $caminho;
 
         $segredos = [];
-        foreach (array_filter([$this->chave, $params['passwd'] ?? '', $params['new-passwd'] ?? ''], 'strlen') as $s) {
+        $senhas = array_intersect_key($params, ['passwd' => 1, 'new-passwd' => 1, 'old-passwd' => 1]);
+        foreach (array_filter([$this->chave, ...array_values($senhas)], 'strlen') as $s) {
             array_push($segredos, $s, rawurlencode($s), urlencode($s), htmlspecialchars($s, ENT_QUOTES), trim(json_encode($s), '"'));
         }
-        $temSenha = isset($params['passwd']) || isset($params['new-passwd']);
+        $temSenha = $senhas || $caminho === self::REDEFINIR;
         $segredos = array_values(array_unique($segredos));
+        $visiveis = array_replace($params, array_map(fn() => '***', $senhas));
         try {
             [$http, $bruto] = $metodo === 'GET'
                 ? ($this->transporte)('GET', "$url?$corpo", '')
                 : ($this->transporte)('POST', $url, $corpo);
         } catch (ApiException $e) {
             $erro = str_replace($segredos, '***', $e->getMessage());
-            $this->registrar($caminho, $params, $erro, $segredos);
+            $this->registrar($caminho, $visiveis, $erro, $segredos);
             throw new ApiException($erro, 0);
         }
-        $this->registrar($caminho, $params, "HTTP $http\n" . ($temSenha || str_starts_with($caminho, 'customers/') || str_ends_with($caminho, '/details.json') ? '(resposta omitida: dados do cliente, token ou senha)' : $bruto), $segredos);
+        $this->registrar($caminho, $visiveis, "HTTP $http\n" . ($temSenha || str_starts_with($caminho, 'customers/') || str_ends_with($caminho, '/details.json') ? '(resposta omitida: dados do cliente, token ou senha)' : $bruto), $segredos);
         try {
-            return self::interpretar($http, $bruto);
+            return self::interpretar($http, $bruto, str_starts_with($caminho, 'mail/'));
         } catch (ApiException $e) {
             // A resposta pode repetir a senha com qualquer combinação de escapes: a mensagem dela não sai daqui.
-            throw new ApiException($temSenha ? "A ResellerClub recusou ou não confirmou uma chamada que envia senha (HTTP $http). A mensagem foi omitida; confira os dados no painel."
+            throw new ApiException($temSenha ? "A ResellerClub recusou ou não confirmou uma chamada com senha (HTTP $http). A mensagem foi omitida; confira os dados no painel."
                 : str_replace($segredos, '***', $e->getMessage()), $e->getCode());
         }
     }
@@ -163,7 +181,8 @@ class Api
         }
     }
 
-    public static function interpretar(int $http, string $bruto): mixed
+    /** $mail: as rotas mail/... devolvem {"response":{"status":...}}. O resultado é o de dentro, se o de fora não disser o contrário. */
+    public static function interpretar(int $http, string $bruto, bool $mail = false): mixed
     {
         $bruto = trim($bruto);
         $dados = json_decode($bruto, true);
@@ -178,17 +197,26 @@ class Api
                 $dados = self::xml($xml);
             }
         }
-        if (is_array($dados)) {
-            $situacao = strtolower((string) (is_scalar($dados['status'] ?? null) ? $dados['status'] : ''));
-            $acao = strtolower((string) (is_scalar($dados['actionstatus'] ?? null) ? $dados['actionstatus'] : ''));
-            if ($situacao === 'error' || $acao === 'failed') {
-                $msg = $dados['message'] ?? $dados['error'] ?? $dados['actionstatusdesc'] ?? 'erro sem descrição';
+        $interna = $mail && is_array($dados) && is_array($dados['response'] ?? null) ? $dados['response'] : null;
+        foreach (array_filter([$dados, $interna], 'is_array') as $d) {
+            $situacao = strtolower((string) (is_scalar($d['status'] ?? null) ? $d['status'] : ''));
+            $acao = strtolower((string) (is_scalar($d['actionstatus'] ?? null) ? $d['actionstatus'] : ''));
+            if ($situacao === 'error' || $acao === 'failed' || $interna !== null && in_array($situacao, ['failed', 'failure'], true)) {
+                $msg = $d['message'] ?? $d['error'] ?? $d['actionstatusdesc'] ?? 'erro sem descrição';
                 // 408 e 5xx: a operação pode ter sido executada mesmo com um erro legível. Uma recusa comum com HTTP 500 também vira pendência, de propósito.
                 throw new ApiException('ResellerClub: ' . (is_scalar($msg) ? $msg : json_encode($msg)), $http >= 500 || $http === 408 ? 0 : ($http >= 400 ? $http : 1));
             }
         }
         if ($http < 200 || $http >= 300) {
             throw new ApiException("ResellerClub respondeu HTTP $http" . ($http === 403 ? ' (confira a chave e o IP liberado no painel)' : ''), $http >= 400 && $http < 500 && $http !== 408 ? $http : 0);
+        }
+        if ($interna !== null) {
+            foreach (array_intersect_key($dados, ['status' => 1, 'actionstatus' => 1]) as $fora) {
+                if (!is_string($fora) || strcasecmp($fora, 'success') !== 0) {
+                    throw new ApiException('A ResellerClub devolveu uma resposta com situações diferentes.', 0);
+                }
+            }
+            return $interna;
         }
         if ($legivel) {
             return $dados;

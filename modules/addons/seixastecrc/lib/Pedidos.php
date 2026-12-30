@@ -585,7 +585,7 @@ class Pedidos
     {
         $v = $this->livre($p);
         if (Rc::ehEmail($v->familia)) {
-            throw new \RuntimeException('A API não troca senha de pedidos de e-mail; use o painel do cliente.');
+            throw new \RuntimeException('A API não troca senha de pedidos de e-mail; cada caixa tem a sua, trocada na página do serviço na área do cliente.');
         }
         $this->api->executar("$v->familia/change-password.json", ['order-id' => $v->pedido, 'new-passwd' => $p['password']]);
     }
@@ -648,14 +648,42 @@ class Pedidos
         return array_values(array_filter((array) $r, fn($l) => is_array($l) && isset($l['type'], $l['value'])));
     }
 
+    private static function exigirAtivo(int $servico): void
+    {
+        if (Capsule::table('tblhosting')->where('id', $servico)->value('domainstatus') !== 'Active') {
+            throw new \RuntimeException('O serviço não está ativo no WHMCS: o cliente não gerencia nem abre o painel.');
+        }
+    }
+
+    /** Vínculo conferido de um serviço de e-mail ativo, para gerenciar as contas dele. */
+    public function email(array $p, bool $semPendencia = false): object
+    {
+        $v = $semPendencia ? $this->livre($p) : $this->abrir($p);
+        if (!Rc::ehEmail($v->familia)) {
+            throw new \RuntimeException('O serviço não é de e-mail.');
+        }
+        self::exigirAtivo((int) $v->servico);
+        return $v;
+    }
+
+    /** Repete a conferência local depois das consultas remotas e antes do envio. */
+    public function inalterado(array $p, object $v): void
+    {
+        if (self::vinculo((int) $v->servico) != $v) {
+            throw new \RuntimeException('O vínculo do serviço mudou durante a operação. Nada foi enviado.');
+        }
+        self::atualizado($p);
+        self::exigirAtivo((int) $v->servico);
+    }
+
     /** Endereço de entrada única no painel do cliente. O token vale 120 segundos. */
     public function entrar(array $p, string $ip): string
     {
         $v = $this->abrir($p);
-        // O token abre a conta inteira do cliente, não só este pedido.
-        if (Capsule::table('tblhosting')->where('id', $v->servico)->value('domainstatus') !== 'Active') {
-            throw new \RuntimeException('O serviço não está ativo no WHMCS: o acesso ao painel fica fechado.');
+        if (Rc::ehEmail($v->familia)) {
+            throw new \RuntimeException('Serviço de e-mail é gerenciado na página do serviço: o painel da ResellerClub não é aberto.');
         }
+        self::exigirAtivo((int) $v->servico); // o token abre a conta inteira do cliente, não só este pedido
         $token = $this->api->get('customers/generate-login-token.json', ['customer-id' => $v->customer, 'ip' => $ip]);
         if (!is_string($token) || $token === '') {
             throw new \RuntimeException('A ResellerClub não devolveu o token de acesso.');

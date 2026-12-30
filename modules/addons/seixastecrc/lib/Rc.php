@@ -81,10 +81,29 @@ class Rc
         }
     }
 
+    /** Quem está agindo na área do cliente, para o Activity Log. */
+    public static function autor(): string
+    {
+        $atual = new \WHMCS\Authentication\CurrentUser();
+        return 'usuário #' . ($atual->user()?->id ?? '?') . ($atual->isMasqueradingAdmin() ? " (administrador #{$atual->admin()?->id} como cliente)" : '');
+    }
+
+    /** Campos como o navegador enviou. O WHMCS pode converter & < > e aspas de $_POST, e isso mudaria uma senha. */
+    public static function formulario(): array
+    {
+        parse_str((string) file_get_contents('php://input'), $campos);
+        return $campos;
+    }
+
+    public static function semCache(): void
+    {
+        header('Cache-Control: no-store');
+    }
+
     /** Encerra a requisição: o endereço pode ter um token e não deve passar pelo HTML do WHMCS. */
     public static function redirecionar(string $endereco): never
     {
-        header('Cache-Control: no-store');
+        self::semCache();
         header("Location: $endereco", true, 303);
         exit;
     }

@@ -3,15 +3,17 @@
 require __DIR__ . '/../vendor/autoload.php';
 
 use Illuminate\Database\Capsule\Manager;
-use SeixasTec\Rc\{Api, ApiException, Clientes, Dominios, Importacoes, Pedidos, Precos, Rc, Rotinas};
+use SeixasTec\Rc\{Api, ApiException, Clientes, Contas, Dominios, Importacoes, Pedidos, Precos, Rc, Rotinas};
 
 define('WHMCS', true);
 class_alias(Manager::class, 'WHMCS\Database\Capsule');
 eval('namespace WHMCS\Module; abstract class AbstractWidget {}');
-eval('namespace WHMCS\Authentication; class CurrentUser { function user() { return $GLOBALS["usuario"]; } }');
+eval('namespace WHMCS\Authentication; class CurrentUser { function user() { return $GLOBALS["usuario"]; } function admin() { return $GLOBALS["admin"] ?? null; } function isMasqueradingAdmin() { return isset($GLOBALS["admin"]); } }');
+class Menu { static $servico = null; static function context($x) { return $x === 'service' ? self::$servico : null; } }
 // Ganchos e módulo de servidor criam a própria Api: o cURL é trocado aqui para nada sair da máquina.
 eval('namespace SeixasTec\Rc;
-    function header($h, $r = true, $c = 0) { $GLOBALS["cabecalhos"][] = [$h, $c]; }
+    function header($h, $r = true, $c = 0) { $GLOBALS["cabecalhos"][] = [$h, $c]; if (!empty($GLOBALS["pararNoRedirecionamento"]) && str_starts_with($h, "Location:")) throw new \\LogicException("redirecionou"); }
+    function file_get_contents($f, ...$a) { return $f === "php://input" ? $GLOBALS["corpo"] : \\file_get_contents($f, ...$a); }
     function curl_init($u) { return (object) ["u" => $u, "c" => null]; }
     function curl_setopt_array($h, $o) {}
     function curl_setopt($h, $o, $v) { $h->c = $v; }
@@ -118,6 +120,21 @@ ok(Api::interpretar(200, '<int>42</int>') === '42', 'xml simples');
 ok(falha(fn() => Api::interpretar(500, '{"status":"ERROR","message":"x"}'), 'x', 'erro da API')->getCode() === 0, 'R19-02: HTTP 500 é incerto mesmo com erro legível');
 ok(falha(fn() => Api::interpretar(400, '{"status":"ERROR","message":"x"}'), 'x', 'erro da API')->getCode() === 400, 'erro definitivo');
 ok(falha(fn() => Api::interpretar(200, '<hashtable><entry><string>status</string><string>ERROR</string></entry><entry><string>message</string><string>ruim</string></entry></hashtable>'), 'ruim', 'erro xml')->getCode() !== 0, 'erro xml definitivo');
+// Resposta conflitante: a falha de fora vale em qualquer rota, e o formato "response" só é aberto nas de e-mail.
+foreach (['mail/user/suspend.json', 'orders/suspend.json', 'cloudsites/linux/us/renew.json'] as $rota) {
+    $rotas[$rota] = ['actionstatus' => 'Failed', 'response' => ['status' => 'SUCCESS']];
+    ok(falha(fn() => $api->executar($rota), 'erro sem descrição', "falha externa em $rota")->getCode() !== 0, "falha externa é recusa em $rota");
+    $rotas[$rota] = ['status' => 'ERROR', 'message' => 'fora', 'response' => ['status' => 'SUCCESS']];
+    falha(fn() => $api->executar($rota), 'fora', "erro externo em $rota");
+    $rotas[$rota] = ['status' => 'Pending', 'response' => ['status' => 'SUCCESS']];
+    ok(falha(fn() => $api->executar($rota), 'ResellerClub', "situação externa em $rota")->getCode() === 0, "situação externa desconhecida é incerta em $rota");
+}
+$rotas['orders/suspend.json'] = ['response' => ['status' => 'SUCCESS']];
+ok(falha(fn() => $api->executar('orders/suspend.json'), 'não confirmou', 'envelope fora do e-mail')->getCode() === 0 && $api->get('orders/suspend.json') === ['response' => ['status' => 'SUCCESS']], 'fora do e-mail, "response" fica como na 1.1.1');
+$rotas['mail/user/suspend.json'] = ['actionstatus' => 'Success', 'response' => ['status' => 'FAILURE']];
+falha(fn() => $api->executar('mail/user/suspend.json'), 'erro sem descrição', 'falha interna com sucesso externo');
+foreach ([['response' => ['status' => 'SUCCESS']], ['status' => 'SUCCESS']] as $rotas['mail/user/suspend.json']) ok($api->executar('mail/user/suspend.json')['status'] === 'SUCCESS', 'e-mail: sucesso com e sem "response"');
+unset($rotas['mail/user/suspend.json'], $rotas['orders/suspend.json'], $rotas['cloudsites/linux/us/renew.json']);
 ok(falha(fn() => Api::interpretar(502, '<html>gw</html>'), '502', 'gateway')->getCode() === 0, 'gateway é incerto');
 falha(fn() => Api::interpretar(200, '<html><body>x</body></html>'), 'ilegível', 'html com 200');
 falha(fn() => new Api('', ''), 'Credenciais', 'sem credenciais');
@@ -927,17 +944,9 @@ $rotas['orders/suspend.json'] = $rotas['orders/unsuspend.json'] = ['actionstatus
 $ped->suspender($e);
 $ped->reativar($e);
 ok($ultima('orders/suspend')['reason'] === 'Suspenso pelo WHMCS', 'suspensão');
-$rotas['customers/generate-login-token.json'] = [200, 'TOK+1'];
-falha(fn() => $ped->entrar($e, '1.2.3.4'), 'https://', 'painel sem https');
-conf('painel', 'https://painel.ex.com/');
-ok($ped->entrar($e, '1.2.3.4') === 'https://painel.ex.com/servlet/AutoLoginServlet?userLoginId=TOK%2B1&role=customer', 'acesso único');
-ok(!str_contains(implode('', $log), 'TOK+1'), 'token fora do log');
-$estado = Manager::table('tblhosting')->where('id', $e['serviceid'])->value('domainstatus');
-foreach (['Suspended', 'Cancelled', 'Fraud'] as $s) {
-    Manager::table('tblhosting')->where('id', $e['serviceid'])->update(['domainstatus' => $s]);
-    falha(fn() => $ped->entrar($e, '1.2.3.4'), 'não está ativo', "SEG-01: serviço $s não abre o painel");
-}
-Manager::table('tblhosting')->where('id', $e['serviceid'])->update(['domainstatus' => $estado]);
+$total = count($chamadas);
+falha(fn() => $ped->entrar($e, '1.2.3.4'), 'gerenciado na página do serviço', 'painel recusado em serviço de e-mail');
+ok(!str_contains(json_encode(array_slice($chamadas, $total)), 'generate-login-token'), 'e-mail: nenhum token de painel pedido');
 $detalhesAntes = $rotas['eelite/us/details.json'];
 $rotas['eelite/us/details.json'] = ['siteadminpassword' => 'Segredo#9'];
 $ped->detalhes($e);
@@ -1373,6 +1382,18 @@ $ped->vincular($nuvem, 's:14', null, 'pix', '', 'cpu_1');
 $antes = $conta('cloudsites/linux/us/addon/add.json');
 $ped->alterar($sv(14, 'nuvem.com', 'cloudsites/linux/us', '300109', ['cpu' => 1, 'ram' => 1]));
 ok($conta('cloudsites/linux/us/addon/add.json') === $antes + 1 && $ultima('addon/add')['addon'] === 'ram_1', 'RC-04: só compra o que falta');
+$hosp = $sv(14, 'nuvem.com', 'cloudsites/linux/us', '300109', ['cpu' => 1, 'ram' => 1]);
+$rotas['customers/generate-login-token.json'] = [200, 'TOK+1'];
+falha(fn() => $ped->entrar($hosp, '1.2.3.4'), 'https://', 'painel sem https');
+conf('painel', 'https://painel.ex.com/');
+ok($ped->entrar($hosp, '1.2.3.4') === 'https://painel.ex.com/servlet/AutoLoginServlet?userLoginId=TOK%2B1&role=customer', 'acesso único');
+ok(!str_contains(implode('', $log), 'TOK+1'), 'token fora do log');
+$estado = Manager::table('tblhosting')->where('id', $hosp['serviceid'])->value('domainstatus');
+foreach (['Suspended', 'Cancelled', 'Fraud'] as $s) {
+    Manager::table('tblhosting')->where('id', $hosp['serviceid'])->update(['domainstatus' => $s]);
+    falha(fn() => $ped->entrar($hosp, '1.2.3.4'), 'não está ativo', "SEG-01: serviço $s não abre o painel");
+}
+Manager::table('tblhosting')->where('id', $hosp['serviceid'])->update(['domainstatus' => $estado]);
 $rotas['eelite/us/search.json'] = ['recsindb' => '1', '1' => $o(902, 'novo.com', 300)];
 
 // ---- Telas, formulário e ganchos ----
@@ -1578,6 +1599,7 @@ $ocupada = true;
 ok(str_contains(seixastecrc_SuspendAccount($e), 'em andamento'), 'R2-01: uma execução por serviço');
 $ocupada = false;
 ok(array_sum($travas) === 0, 'travas liberadas');
+$usuario = null;
 $ca = seixastecrc_ClientArea($e);
 ok($ca['vars']['registros'][0]['type'] === 'MX' && seixastecrc_ClientArea(['serviceid' => 999])['vars']['indisponivel'], 'módulo: área do cliente');
 ok(isset(seixastecrc_AdminServicesTabFields($e)['Pedido na ResellerClub']) && isset(seixastecrc_ConfigOptions()['Produto']), 'módulo: ficha');
@@ -1590,6 +1612,254 @@ ok(array_combine($campos[1], $campos[2]) === ['id' => '{$servico}', 'modop' => '
 ok(str_contains($form[0], '{$campo_token nofilter}') && $ca['vars']['campo_token'] === generate_token(), 'painel: botão leva o token do WHMCS');
 ok(in_array($campos[2][2], seixastecrc_ClientAreaAllowedFunctions(), true) && function_exists("seixastecrc_{$campos[2][2]}"), 'painel: função liberada ao cliente');
 ok(is_file("$raiz/servers/seixastecrc/{$ca['templatefile']}.tpl"), 'módulo: modelo existe');
+
+// ---- Contas de e-mail na área do cliente ----
+// Formato da listagem e da página além do fim vistos na API real. PRESUMIDOS: a situação "SUSPENDED", o envelope das respostas de escrita e o campo "newPassword".
+$remotas = [];
+$zerar = function () use (&$remotas) {
+    $caixa = fn($u, $st) => ['emailAddress' => "$u@novo.com", 'internalForwards' => "$u@interno.mailhostbox.com", 'domainName' => 'novo.com', 'firstName' => 'Ana', 'lastName' => 'Souza', 'quotaLimit' => 2097152, 'quotaUsed' => 524288, 'percentageQuotaUsage' => 25, 'status' => $st, 'accountType' => 'POP_WITHOUT_AUTORESPONDER', 'accountSettings' => ['webmailUrl' => 'http://webmail.novo.com'], 'languageCode' => 'en'];
+    $enc = fn($u, $d) => ['emailAddress' => "$u@novo.com", 'adminForwards' => $d, 'domainName' => 'novo.com', 'quotaLimit' => 2097152, 'quotaUsed' => 0, 'status' => 'ACTIVE', 'accountType' => 'FORWARD_ONLY'];
+    $remotas = [$caixa('ana', 'ACTIVE'), $caixa('beto', 'SUSPENDED'), $enc('vendas', 'x@ex.com,y@ex.com'), $enc('so', 'x@ex.com')];
+};
+$zerar();
+$listagem = $rotas['mail/users/search.json'] = function ($q) use (&$remotas) { parse_str($q, $x); return ['response' => $x['page-no'] == 1 ? ['status' => 'SUCCESS', 'users' => $remotas] : ['status' => 'SUCCESS', 'message' => 'No Records found', 'users' => []]]; };
+foreach (['add', 'add-forward-only-account', 'suspend', 'unsuspend', 'delete', 'change-password', 'add-admin-forwards', 'delete-admin-forwards'] as $x) $rotas["mail/user/$x.json"] = ['response' => ['status' => 'SUCCESS']];
+$rotas['mail/user/reset-password.json'] = ['response' => ['status' => 'SUCCESS', 'newPassword' => 'Nova<&"9']];
+Manager::table('tblhosting')->where('id', 10)->update(['domainstatus' => 'Active']);
+$contratadas = Pedidos::vinculo(10)->contas;
+$vagas = fn($q) => Manager::table(Pedidos::TABELA)->where('servico', 10)->update(['contas' => $q]);
+$c = $e + ['clientsdetails' => ['email' => 'ana@ex.com', 'country' => 'BR']];
+$usuario = (object) ['id' => 7];
+$pararNoRedirecionamento = true;
+$_SERVER['REQUEST_METHOD'] = 'POST';
+$_POST = ['token' => 't'];
+/** Envia o formulário e devolve [aviso, chamadas de escrita, página, log novo]. */
+$enviar = function (array $campos, ?array $p = null) use (&$c, &$corpo, &$chamadas, &$log, &$cabecalhos) {
+    $id = ($p ?? $c)['serviceid'];
+    $campos += ['chave' => Contas::chave($id)];
+    $corpo = http_build_query($campos);
+    [$i, $l, $cabecalhos, $pagina] = [count($chamadas), count($log), [], null];
+    unset($_SESSION['seixastecrc_aviso']);
+    try { $pagina = seixastecrc_email($p ?? $c); } catch (LogicException) { ok(end($cabecalhos) === ['Location: clientarea.php?action=productdetails&id=' . $id, 303], 'contas: volta à página do serviço'); }
+    return [$_SESSION['seixastecrc_aviso'][$id] ?? null, array_values(array_filter(array_slice($chamadas, $i), fn($x) => $x[0] === 'POST')), $pagina, implode("\n", array_slice($log, $l))];
+};
+$envia = function (array $campos, string $metodo, array $params, string $nome) use ($enviar) {
+    [$aviso, $posts, , $novo] = $enviar($campos);
+    ok($aviso[0] === 'success' && count($posts) === 1 && $posts[0][1] === "mail/user/$metodo.json", "contas: $nome (" . json_encode($aviso, JSON_UNESCAPED_UNICODE) . " $novo)");
+    parse_str($posts[0][2], $q);
+    unset($q['auth-userid'], $q['api-key']);
+    ok($q == ['order-id' => '900'] + $params, "contas, parâmetros: $nome");
+    ok(str_contains($novo, 'usuário #7 conseguiu') && str_contains($novo, " {$params['email']} no serviço #10."), "contas, Activity Log: $nome");
+    return $novo;
+};
+$nega = function (array $campos, string $trecho, string $nome, ?array $p = null) use ($enviar) {
+    [$aviso, $posts, $pagina, $novo] = $enviar($campos, $p);
+    ok(!$posts && $pagina === null && $aviso[0] === 'danger' && str_contains($aviso[1] . $novo, $trecho), "contas, recusa: $nome (" . json_encode($aviso, JSON_UNESCAPED_UNICODE) . " $novo)");
+    return $aviso[1];
+};
+
+// Listagem
+$vagas(3);
+$lista = seixastecrc_ClientArea($c)['vars'];
+ok($lista['email']['estado'] === 'ok' && $lista['email']['caixas'] === 2 && $lista['email']['limite'] === 3 && !$lista['painel'], 'contas: encaminhamento não ocupa vaga e o botão do painel sai');
+$por = array_column($lista['email']['contas'], null, 'email');
+ok($por['ana@novo.com']['espaco'] === '512 MB de 2 GB (25%)' && $por['ana@novo.com']['webmail'] === 'http://webmail.novo.com' && $por['beto@novo.com']['situacao'] === 'Suspensa', 'contas: espaço, webmail e situação');
+ok($por['vendas@novo.com']['destinos'] === ['x@ex.com', 'y@ex.com'] && !$por['vendas@novo.com']['caixa'] && !str_contains(json_encode($lista), 'mailhostbox'), 'contas: destinos visíveis e endereço interno oculto');
+ok(seixastecrc_ClientArea($hosp)['vars']['painel'] === true && seixastecrc_ClientArea($hosp)['vars']['email'] === null, 'hospedagem: painel continua e não há lista de contas');
+$remotas[0]['accountSettings']['webmailUrl'] = 'javascript:alert(1)';
+ok(array_column(seixastecrc_ClientArea($c)['vars']['email']['contas'], 'webmail', 'email')['ana@novo.com'] === '', 'contas: webmail só com http ou https');
+foreach (['outro domínio' => ['emailAddress' => 'ana@outro.com'], 'repetida' => ['emailAddress' => 'BETO@novo.com'], 'sem tipo' => ['accountType' => null]] as $nome => $troca) {
+    $zerar();
+    $remotas[0] = $troca + $remotas[0];
+    $v = seixastecrc_ClientArea($c)['vars'];
+    ok($v['email'] === ['estado' => 'falha'] && $v['registros'] && $v['expira'], "contas: lista inválida ($nome) não esconde DNS nem vencimento");
+    $nega(['operacao' => 'reativar', 'email' => 'beto@novo.com'], 'registro inválido', "lista inválida: $nome");
+}
+$zerar();
+$rotas['mail/users/search.json'] = ['response' => ['status' => 'ERROR', 'message' => 'x']];
+ok(seixastecrc_ClientArea($c)['vars']['email'] === ['estado' => 'falha'], 'contas: erro no envelope é falha');
+$rotas['mail/users/search.json'] = $listagem;
+// Só encerra a leitura a resposta real da página além do fim. PRESUMIDO: pedido sem contas responde igual já na primeira página.
+$ok = ['status' => 'SUCCESS'];
+$vazia = $ok + ['message' => 'No Records found', 'users' => []];
+$paginas = fn(...$p) => function ($q) use ($p, $vazia) { parse_str($q, $x); return ['response' => $p[$x['page-no'] - 1] ?? $vazia]; };
+$nova = ['operacao' => 'criar', 'nome_conta' => ' Carla ', 'nome' => 'Carla', 'sobrenome' => 'Dias', 'email_aviso' => 'c@ex.com', 'senha' => 'Se&nha<1>"', 'senha_repetida' => 'Se&nha<1>"'];
+[$p1, $p2] = [$ok + ['users' => [$remotas[0], $remotas[2]]], $ok + ['users' => [$remotas[1], $remotas[3]]]];
+foreach ([
+    'vazio sem mensagem' => $ok + ['users' => []], 'objeto vazio sem mensagem' => $ok + ['users' => (object) []], 'vazio com outra mensagem' => ['message' => 'No Record Found'] + $vazia, 'vazio com mensagem em outra caixa' => ['message' => 'No records found'] + $vazia,
+    'ausente' => $ok, 'ausente com a mensagem' => $ok + ['message' => 'No Records found'], 'ausente com "No Record Found"' => $ok + ['message' => 'No Record Found'], 'null' => $ok + ['users' => null], 'null com a mensagem' => ['users' => null] + $vazia,
+    'texto' => $ok + ['users' => 'x'], 'objeto com nomes' => $ok + ['users' => ['a' => $remotas[1]]], 'vazio sem sucesso' => ['status' => 'PENDING'] + $vazia, 'vazio sem situação' => array_diff_key($vazia, $ok),
+] as $nome => $r) {
+    foreach (['primeira' => $paginas($r), 'segunda' => $paginas($p1, $r)] as $qual => $rotas['mail/users/search.json']) {
+        $v = seixastecrc_ClientArea($c)['vars'];
+        ok($v['email'] === ['estado' => 'falha'] && $v['registros'] && $v['expira'], "contas: users $nome na $qual página mostra a lista como indisponível, com DNS e vencimento");
+        $nega($nova, 'formato inesperado', "criar com users $nome na $qual página");
+        $nega(['operacao' => 'suspender', 'email' => 'ana@novo.com'], 'formato inesperado', "suspender com users $nome na $qual página");
+    }
+}
+$rotas['mail/users/search.json'] = $paginas($p1, $p2);
+$v = seixastecrc_ClientArea($c)['vars']['email'];
+ok(array_column($v['contas'], 'email') === ['ana@novo.com', 'beto@novo.com', 'so@novo.com', 'vendas@novo.com'] && $v['caixas'] === 2, 'contas: duas páginas curtas somam');
+$vagas(2);
+$nega($nova, 'contrate mais caixas', 'caixa da segunda página ocupa vaga');
+$vagas(3);
+$rotas['mail/users/search.json'] = $paginas($p1, $p1);
+$nega($nova, 'repetido', 'mesma página devolvida de novo');
+$rotas['mail/users/search.json'] = $paginas();
+$v = seixastecrc_ClientArea($c)['vars']['email'];
+ok($v['estado'] === 'ok' && $v['contas'] === [] && $v['caixas'] === 0 && $enviar($nova)[0][0] === 'success', 'contas: pedido vazio permite criar a primeira caixa');
+$rotas['mail/users/search.json'] = $listagem;
+$usuario = (object) ['id' => 8];
+$total = count($chamadas);
+ok(seixastecrc_ClientArea($c)['vars']['email'] === ['estado' => 'restrito'] && !str_contains(json_encode(array_slice($chamadas, $total)), 'mail\/'), 'contas: convidado não vê nem consulta a lista');
+$usuario = (object) ['id' => 7];
+
+// Cada ação
+$nova = ['operacao' => 'criar', 'nome_conta' => ' Carla ', 'nome' => 'Carla', 'sobrenome' => 'Dias', 'email_aviso' => 'c@ex.com', 'senha' => 'Se&nha<1>"', 'senha_repetida' => 'Se&nha<1>"'];
+$novo = $envia($nova, 'add', ['email' => 'carla@novo.com', 'passwd' => 'Se&nha<1>"', 'notification-email' => 'c@ex.com', 'first-name' => 'Carla', 'last-name' => 'Dias', 'country-code' => 'BR', 'language-code' => 'pt_BR'], 'criar caixa');
+ok(!str_contains($novo . json_encode($_SESSION), 'nha<1') && !str_contains($novo, 'nha\u003C'), 'contas: senha enviada fora do log e da sessão');
+$envia(['operacao' => 'encaminhar', 'nome_conta' => 'sac', 'destinos' => 'a@ex.com, B@ex.com;a@ex.com'], 'add-forward-only-account', ['email' => 'sac@novo.com', 'forwards' => 'a@ex.com,b@ex.com'], 'criar encaminhamento');
+$troca = ['operacao' => 'trocar', 'email' => 'ana@novo.com', 'senha_atual' => 'Velha%1', 'senha' => 'Outra+2', 'senha_repetida' => 'Outra+2'];
+$novo = $envia($troca, 'change-password', ['email' => 'ana@novo.com', 'old-passwd' => 'Velha%1', 'new-passwd' => 'Outra+2'], 'trocar senha');
+ok(!preg_match('/Velha|Outra/', $novo . json_encode($_SESSION)), 'contas: senha atual e nova fora do log e da sessão');
+$envia(['operacao' => 'suspender', 'email' => 'ana@novo.com'], 'suspend', ['email' => 'ana@novo.com'], 'suspender');
+$envia(['operacao' => 'reativar', 'email' => 'beto@novo.com'], 'unsuspend', ['email' => 'beto@novo.com'], 'reativar');
+$envia(['operacao' => 'excluir', 'email' => 'ana@novo.com', 'confirmacao' => ' Ana@novo.com '], 'delete', ['email' => 'ana@novo.com'], 'excluir');
+$envia(['operacao' => 'adicionar', 'email' => 'vendas@novo.com', 'destinos' => 'x@ex.com, z@ex.com'], 'add-admin-forwards', ['email' => 'vendas@novo.com', 'forwards' => 'z@ex.com'], 'adicionar só o destino que falta');
+$envia(['operacao' => 'remover', 'email' => 'vendas@novo.com', 'destino' => 'y@ex.com'], 'delete-admin-forwards', ['email' => 'vendas@novo.com', 'forwards' => 'y@ex.com'], 'remover destino');
+$redefinir = ['operacao' => 'redefinir', 'email' => 'ana@novo.com'];
+[$aviso, $posts, $pagina, $novo] = $enviar($redefinir);
+ok($pagina['vars']['senha_nova'] === 'Nova<&"9' && $aviso === null && count($posts) === 1 && $cabecalhos === [['Cache-Control: no-store', 0]], 'contas: senha redefinida aparece na resposta, sem cache');
+ok(!str_contains($novo . json_encode($_SESSION), 'Nova') && str_contains($novo, 'resposta omitida') && is_file("$raiz/servers/seixastecrc/{$pagina['templatefile']}.tpl"), 'contas: senha devolvida fora do Module Log, do Activity Log e da sessão');
+$reset = $rotas['mail/user/reset-password.json'];
+foreach (['newPassword', 'new-password', 'new_passwd', 'password', 'passwd'] as $nome) {
+    $rotas['mail/user/reset-password.json'] = ['response' => ['status' => 'SUCCESS', $nome => 'Nova1', 'oldPassword' => 'x', 'passwordExpiresIn' => '3600']];
+    ok(($enviar($redefinir)[2]['vars']['senha_nova'] ?? null) === 'Nova1', "contas: senha no campo $nome");
+}
+foreach ([
+    'status' => ['status' => 'SUCCESS'], 'password, newPassword' => ['status' => 'SUCCESS', 'password' => 'Nova1', 'newPassword' => 'Nova2'], 'passwordExpiresIn' => ['status' => 'SUCCESS', 'passwordExpiresIn' => 3600],
+    'passwordPolicy' => ['status' => 'SUCCESS', 'passwordPolicy' => 'Nova1'], 'newPassword' => ['status' => 'SUCCESS', 'newPassword' => 48213377], 'user, user.newPassword' => ['status' => 'SUCCESS', 'user' => ['newPassword' => 'Nova1']], 'status, password' => ['status' => 'SUCCESS', 'password' => ' '], 'status, ?' => ['status' => 'SUCCESS', 'Nova#1' => 'x'],
+] as $campos => $r) {
+    $rotas['mail/user/reset-password.json'] = ['response' => $r];
+    [$aviso, , $pagina, $novo] = $enviar($redefinir);
+    ok($pagina === null && $aviso[0] === 'warning' && !preg_match('/Nova|3600|48213377/', $novo . json_encode($_SESSION)), "contas: senha não reconhecida na resposta não é adivinhada ($campos)");
+    ok(preg_match('/Campos recebidos: (.*)\.$/m', $novo, $m) === 1 && str_contains($m[1], $campos), "contas: só os nomes dos campos vão para o log ($campos)");
+}
+$rotas['mail/user/reset-password.json'] = ['response' => ['newPassword' => 'Nova1']];
+[$aviso, , $pagina, $novo] = $enviar($redefinir);
+ok($pagina === null && str_contains($aviso[1], 'confira a lista') && str_contains($novo, 'Campos recebidos: newPassword.') && !str_contains($novo . json_encode([$aviso, $_SESSION]), 'Nova1'), 'contas: redefinição sem situação é incerta e registra só os nomes');
+$rotas['mail/user/reset-password.json'] = $reset;
+$admin = (object) ['id' => 4];
+ok(str_contains($enviar(['operacao' => 'suspender', 'email' => 'ana@novo.com'])[3], 'usuário #7 (administrador #4 como cliente)'), 'contas: administrador identificado no log');
+$admin = null;
+
+// O Activity Log mostra a conta operada, mesmo com campo de outra ação no envio
+$envia(['email' => 'ana@novo.com'] + $nova, 'add', ['email' => 'carla@novo.com', 'passwd' => 'Se&nha<1>"', 'notification-email' => 'c@ex.com', 'first-name' => 'Carla', 'last-name' => 'Dias', 'country-code' => 'BR', 'language-code' => 'pt_BR'], 'criar com campo extra');
+$envia(['operacao' => 'suspender', 'email' => ' ANA@novo.com', 'nome_conta' => 'beto'], 'suspend', ['email' => 'ana@novo.com'], 'suspender com campo extra');
+foreach ([[['nome_conta' => 'beto', 'email' => 'ana@novo.com'] + $nova, 'criar a caixa beto no', 'ana@'], [['operacao' => 'suspender', 'email' => 'zeca@novo.com', 'nome_conta' => 'ana'], 'suspender zeca@novo.com no', 'suspender ana'], [['operacao' => 'suspender', 'email' => 'a!na@novo.com'], 'suspender a?na@novo.com no', ' ana@']] as [$campos, $certo, $errado]) {
+    $novo = $enviar($campos)[3];
+    ok(str_contains($novo, "não conseguiu $certo") && !str_contains(strstr($novo, 'não conseguiu'), $errado), "contas, Activity Log da recusa: $certo");
+}
+
+// Recusas de dados
+$s = ['operacao' => 'suspender', 'email' => 'ana@novo.com'];
+$nega(['operacao' => 'comprar'] + $s, 'Ação desconhecida', 'operação desconhecida');
+$nega(['email' => 'zeca@novo.com'] + $s, 'não existe mais', 'conta fora da lista');
+$nega(['email' => 'ana@outro.com'] + $s, 'não existe mais', 'conta de outro domínio');
+$nega(['email' => ['ana@novo.com']] + $s, 'campo inválido', 'campo em lista');
+$nega(['email' => 'beto@novo.com'] + $s, 'não está ativa', 'suspender conta suspensa');
+$nega(['operacao' => 'reativar'] + $s, 'não está suspensa', 'reativar conta ativa');
+$nega(['operacao' => 'excluir', 'confirmacao' => 'ana'] + $s, 'não é o da conta', 'excluir sem o endereço completo');
+$nega(['operacao' => 'excluir'] + $s, 'não é o da conta', 'excluir sem confirmar');
+$nega(['operacao' => 'redefinir', 'email' => 'so@novo.com'], 'não tem senha', 'senha de encaminhamento');
+$nega(['senha_atual' => ''] + $troca, 'senha atual', 'troca sem a atual');
+$nega(['senha_repetida' => 'x'] + $troca, 'diferentes', 'senhas diferentes');
+foreach (['' => 'ao menos um', 'invalido' => 'não é um endereço', 'vendas@novo.com' => 'para ela mesma', 'x@ex.com' => 'já estão'] as $d => $motivo) $nega(['operacao' => 'adicionar', 'email' => 'vendas@novo.com', 'destinos' => $d], $motivo, "destino \"$d\"");
+$nega(['operacao' => 'remover', 'email' => 'vendas@novo.com', 'destino' => 'q@ex.com'], 'não está mais na conta', 'remover destino ausente');
+$nega(['operacao' => 'remover', 'email' => 'so@novo.com', 'destino' => 'x@ex.com'], 'único destino', 'remover o último destino');
+$nega(['nome_conta' => 'ana'] + $nova, 'já existe', 'criar conta repetida');
+foreach (['', 'a@b', 'joão', '.x', "x\ny"] as $x) $nega(['nome_conta' => $x] + $nova, 'inválido', 'nome ' . json_encode($x));
+$nega(['sobrenome' => ' '] + $nova, 'Preencha', 'sem sobrenome');
+$nega(['email_aviso' => 'x'] + $nova, 'avisos não é válido', 'e-mail de aviso');
+$nega($nova, 'país', 'cadastro sem país', ['clientsdetails' => []] + $c);
+$vagas(2);
+$nega($nova, 'contrate mais caixas', 'sem vaga não cria nem compra');
+$vagas(null);
+$nega($nova, 'não está registrada', 'quantidade contratada desconhecida');
+$vagas(3);
+Manager::table(Pedidos::TABELA)->where('servico', 10)->update(['operacao' => '{}']);
+$nega($nova, 'operação sem confirmação', 'criar com compra pendente');
+Manager::table(Pedidos::TABELA)->where('servico', 10)->update(['operacao' => null]);
+
+// Recusas de acesso
+$_SERVER['REQUEST_METHOD'] = 'GET';
+$nega($s, 'não veio do botão', 'GET');
+$_SERVER['REQUEST_METHOD'] = 'POST';
+$_POST = [];
+$nega($s, 'token inválido', 'sem token');
+$_POST = ['token' => 't'];
+foreach ([8 => 'não confirmou o usuário #8', 9 => 'not associated'] as $id => $motivo) {
+    $usuario = (object) ['id' => $id];
+    ok(!str_contains($nega($s, $motivo, "usuário #$id"), $motivo), 'contas: motivo interno não aparece ao cliente');
+}
+$usuario = (object) ['id' => 7];
+$situar = fn($st) => Manager::table('tblhosting')->where('id', 10)->update(['domainstatus' => $st]);
+$situar('Suspended');
+$nega($s, 'não está ativo', 'serviço suspenso');
+ok(seixastecrc_ClientArea(['status' => 'Suspended'] + $c)['vars']['email'] === null, 'contas: serviço suspenso não mostra a lista');
+$situar('Active');
+$nega($s, 'não é de e-mail', 'serviço de hospedagem', $hosp);
+$donos[900] = 300;
+$nega($s, 'não está mais na conta', 'pedido em outra conta remota');
+unset($donos[900]);
+$i = count($chamadas);
+$enviar(['order-id' => '901', 'pedido' => '901'] + $s);
+ok(!str_contains(json_encode(array_slice($chamadas, $i)), '901'), 'contas: pedido do formulário é ignorado');
+foreach (['não está ativo' => fn() => $situar('Suspended'), 'vínculo do serviço mudou' => fn() => $vagas(4)] as $motivo => $mudar) {
+    $rotas['mail/users/search.json'] = function ($q) use ($mudar, $listagem) { $mudar(); return $listagem($q); };
+    $nega($s, $motivo, "$motivo durante a consulta");
+    $situar('Active');
+    $vagas(3);
+}
+$rotas['mail/users/search.json'] = $listagem;
+$ocupada = true;
+$nega($s, 'em andamento', 'outra operação no mesmo serviço');
+$ocupada = false;
+ok(array_sum($travas) === 0, 'contas: travas liberadas');
+$chave = Contas::chave(10);
+ok($enviar(['chave' => $chave] + $s)[0][0] === 'success', 'contas: primeiro envio');
+$nega(['chave' => $chave] + $s, 'já foi enviado', 'recarregar não repete a ação');
+$nega(['chave' => Contas::chave(14)] + $s, 'já foi enviado', 'chave de outro serviço');
+
+// Respostas da ResellerClub às escritas
+foreach ([
+    [[500, '{"status":"ERROR","message":"motivo interno"}'], 'confira a lista antes'], [[200, ''], 'confira a lista antes'], [['response' => ['status' => 'ESTRANHO']], 'confira a lista antes'],
+    [[400, '{"status":"ERROR","message":"motivo interno"}'], 'recusou a ação'], [['response' => ['status' => 'FAILURE', 'message' => 'motivo interno']], 'recusou a ação'],
+] as [$r, $texto]) {
+    $rotas['mail/user/suspend.json'] = $r;
+    [$aviso, $posts, , $novo] = $enviar($s);
+    ok($aviso[0] === 'danger' && str_contains($aviso[1], $texto) && !str_contains($aviso[1], 'interno') && count($posts) === 1 && str_contains($novo, 'não conseguiu suspender'), 'contas: escrita respondida com ' . json_encode($r) . ' não é repetida');
+}
+$rotas['mail/user/change-password.json'] = [400, '{"status":"ERROR","message":"senha Velha%1 ruim"}'];
+[$aviso, , , $novo] = $enviar($troca);
+ok(str_contains($aviso[1], 'recusou') && !preg_match('/Velha|Outra/', $novo . json_encode([$aviso, $_SESSION])), 'contas: erro da API não vaza a senha');
+
+$_SESSION['seixastecrc_aviso'][10] = ['success', 'feito'];
+ok(seixastecrc_ClientArea($c)['vars']['aviso'] === ['success', 'feito'] && seixastecrc_ClientArea($c)['vars']['aviso'] === null, 'contas: aviso aparece uma vez');
+
+// Menu do serviço
+foreach ([10 => ['Change Password'], 14 => []] as $id => $fora) {
+    Menu::$servico = (object) ['id' => $id];
+    $m = new class { public array $fora = []; function getChild($x) { return $x === 'Service Details Actions' ? $this : null; } function removeChild($x) { $this->fora[] = $x; } };
+    $hooks['ClientAreaPrimarySidebar']($m);
+    ok($m->fora === $fora, "menu do serviço #$id");
+}
+$antes = count($log);
+$hooks['ClientAreaPrimarySidebar'](new class { function getChild($x) { return null; } });
+ok(count($log) === $antes, 'menu: página sem as ações do serviço');
+ok(in_array('email', seixastecrc_ClientAreaAllowedFunctions(), true), 'contas: função liberada ao cliente');
+$pararNoRedirecionamento = false;
+$vagas($contratadas);
 
 // Recusas do painel: mensagem amigável, motivo no Activity Log, nenhum token pedido e nenhum redirecionamento.
 $cabecalhos = [];
@@ -1605,32 +1875,33 @@ $recusa = function (string $motivo, string $nome, array $p) use (&$log, &$chamad
     ok(str_contains(implode('', array_slice($log, $antes)), $motivo), "painel, motivo no log: $nome");
 };
 $_SERVER['REQUEST_METHOD'] = 'GET';
-$recusa('não veio do botão', 'GET', $e);
+$recusa('não veio do botão', 'GET', $hosp);
 $_SERVER['REQUEST_METHOD'] = 'POST';
 $_POST = [];
-$recusa('token inválido', 'sem token', $e);
+$recusa('token inválido', 'sem token', $hosp);
 $_POST = ['token' => 't'];
+$recusa('gerenciado na página do serviço', 'serviço de e-mail', $e);
 $usuario = null;
-$recusa('Nenhum usuário', 'sem usuário logado', $e);
+$recusa('Nenhum usuário', 'sem usuário logado', $hosp);
 $usuario = (object) ['id' => 8];
 ok(in_array('productsso', localAPI('GetUserPermissions', ['user_id' => 8, 'client_id' => 1])['permissions'], true), 'painel: o convidado do teste tem productsso');
-$recusa('não confirmou o usuário #8 como titular', 'convidado com productsso', $e);
+$recusa('não confirmou o usuário #8 como titular', 'convidado com productsso', $hosp);
 $usuario = (object) ['id' => 9];
-$recusa('not associated', 'titular de outro cliente', $e);
+$recusa('not associated', 'titular de outro cliente', $hosp);
 $usuario = (object) ['id' => 7];
 foreach (['is_owner', 'user_id', 'client_id'] as $campo) {
     $semNaPermissao = [$campo];
-    $recusa('não confirmou', "resposta sem $campo", $e);
+    $recusa('não confirmou', "resposta sem $campo", $hosp);
 }
 $semNaPermissao = [];
 foreach ([['is_owner' => 1], ['user_id' => 8], ['client_id' => 2]] as $trocarNaPermissao) {
-    $recusa('não confirmou', 'resposta com ' . json_encode($trocarNaPermissao), $e);
+    $recusa('não confirmou', 'resposta com ' . json_encode($trocarNaPermissao), $hosp);
 }
 $trocarNaPermissao = [];
-Manager::table('tblhosting')->where('id', 10)->update(['domainstatus' => 'Suspended']);
-$recusa('não está ativo', 'serviço suspenso', $e);
-Manager::table('tblhosting')->where('id', 10)->update(['domainstatus' => 'Active']);
-$recusa('sem vínculo', 'serviço sem vínculo', ['serviceid' => 999] + $e);
+Manager::table('tblhosting')->where('id', 14)->update(['domainstatus' => 'Suspended']);
+$recusa('não está ativo', 'serviço suspenso', $hosp);
+Manager::table('tblhosting')->where('id', 14)->update(['domainstatus' => 'Active']);
+$recusa('sem vínculo', 'serviço sem vínculo', ['serviceid' => 999] + $hosp);
 
 // Sucesso, por último: o módulo redireciona e encerra a requisição, sem devolver nada ao WHMCS.
 $retornou = false;
@@ -1642,6 +1913,6 @@ register_shutdown_function(function () use (&$n, &$log, &$cabecalhos, &$retornou
     echo "$n verificações passaram\n";
 });
 ob_start();
-seixastecrc_painel($e);
+seixastecrc_painel($hosp);
 $retornou = true;
 ok(false, 'painel: a requisição não foi encerrada');

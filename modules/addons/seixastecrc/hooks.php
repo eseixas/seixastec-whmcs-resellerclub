@@ -61,6 +61,19 @@ add_hook('DailyCronJob', 1, function () {
     seixastecrc_seguro('rotina diária', fn() => Rotinas::diaria(Api::doWhmcs()));
 });
 
+// Em serviço de e-mail a senha é de cada caixa: o "Alterar senha" do menu do serviço falharia sempre.
+add_hook('ClientAreaPrimarySidebar', 1, function ($menu) {
+    seixastecrc_seguro('ajuste do menu do serviço', function () use ($menu) {
+        $acoes = $menu->getChild('Service Details Actions');
+        $servico = $acoes ? \Menu::context('service') : null;
+        $familia = $servico ? Capsule::table('tblhosting')->join('tblproducts', 'tblproducts.id', '=', 'tblhosting.packageid')
+            ->where('tblhosting.id', $servico->id)->where('tblproducts.servertype', 'seixastecrc')->value('tblproducts.configoption1') : null;
+        if (Rc::ehEmail((string) $familia)) {
+            $acoes->removeChild('Change Password');
+        }
+    });
+});
+
 add_hook('AdminHomeWidgets', 1, function () {
     return new class extends \WHMCS\Module\AbstractWidget {
         protected $title = 'ResellerClub';

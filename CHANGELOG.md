@@ -4,6 +4,21 @@ tags: [whmcs, resellerclub, changelog]
 ---
 # Histórico
 
+## 1.2.0 (2026-12-29)
+
+Encaminhamentos, suspensão, reativação e exclusão conferidos na API real. Criar caixa, redefinir e trocar senha, só com API simulada.
+
+### Adicionado
+
+- Contas de e-mail na página do serviço, para o titular: lista com tipo, situação, espaço, destinos e webmail; criar caixa dentro do limite contratado; redefinir e trocar senha; suspender, reativar e excluir; criar encaminhamento e mudar destinos.
+- Registro no Activity Log de quem fez cada ação e em qual conta, sem senha.
+
+### Alterado
+
+- O botão **Abrir painel de gerenciamento** e a ação dele no servidor ficam só nos serviços de hospedagem.
+- O item **Alterar senha** sai do menu dos serviços de e-mail, onde sempre falhava.
+- A resposta de `reset-password` e a senha atual enviada em `change-password` não vão para o Module Log.
+
 ## 1.1.1 (2026-12-29)
 
 ### Corrigido

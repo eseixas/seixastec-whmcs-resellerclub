@@ -534,7 +534,7 @@ class Precos
             'name' => $nome,
             'subject' => 'Seu serviço {$service_product_name} está ativo',
             'message' => '<p>Olá, {$client_name}.</p><p>O serviço <strong>{$service_product_name}</strong> para o domínio <strong>{$service_domain}</strong> foi ativado.</p>'
-                . '<p>Os registros DNS necessários e o acesso ao painel estão na página do serviço, na área do cliente: {$whmcs_link}</p><p>{$signature}</p>',
+                . '<p>Os registros DNS necessários e o gerenciamento do serviço estão na página do serviço, na área do cliente: {$whmcs_link}</p><p>{$signature}</p>',
             'attachments' => '', 'fromname' => '', 'fromemail' => '', 'disabled' => 0, 'custom' => 1, 'language' => '', 'copyto' => '', 'blind_copy_to' => '', 'plaintext' => 0,
         ]));
     }

@@ -1,7 +1,7 @@
 ---
 title: Arquitetura do addon SeixasTec ResellerClub
 date: 2026-12-29
-versao: 1.1.1
+versao: 1.2.0
 tags: [whmcs, resellerclub, arquitetura]
 ---
 # Arquitetura
@@ -29,13 +29,14 @@ O addon não guarda credenciais. Ele lê Reseller ID, API Key e modo de teste do
 | --- | --- |
 | `modules/addons/seixastecrc/seixastecrc.php` | Configuração, criação das tabelas, abas e ações da equipe |
 | `modules/addons/seixastecrc/hooks.php` | Ganchos do WHMCS, cron e widget de saldo |
-| `modules/servers/seixastecrc/seixastecrc.php` | Criar, renovar, suspender, reativar, encerrar, alterar, trocar senha e acesso único |
+| `modules/servers/seixastecrc/seixastecrc.php` | Criar, renovar, suspender, reativar, encerrar, alterar, trocar senha, acesso único da hospedagem e contas de e-mail |
 | `lib/Api.php` | Chamadas HTTP, paginação, interpretação das respostas e ocultação de segredos |
 | `lib/Rc.php` | Famílias de produto, ciclos, configuração, API local e trava |
 | `lib/Clientes.php` | Vínculo, criação, atualização e exclusão de clientes |
 | `lib/Dominios.php` | Importação, dono, movimentação, RAA e transferências |
 | `lib/Precos.php` | Preços de TLD e de produto, criação de produtos |
 | `lib/Pedidos.php` | Contratação, renovação, vínculo e pendências de serviço |
+| `lib/Contas.php` | Contas de e-mail do pedido: lista, senhas, suspensão, exclusão e encaminhamentos |
 | `lib/Importacoes.php` | Importação em etapas, com retomada e descarte |
 | `lib/Rotinas.php` | Saldo e tarefas do cron diário |
 
@@ -63,6 +64,7 @@ A desativação não apaga nenhuma delas.
 | `InvoiceCreation`, `InvoiceCreated` | Registra o período cobrado em cada item |
 | `DailyCronJob` | Pendências, exclusões, saldo, RAA, transferências e preços |
 | `AdminHomeWidgets` | Mostra o saldo |
+| `ClientAreaPrimarySidebar` | Tira **Alterar senha** do menu dos serviços de e-mail |
 
 ## Como uma compra é protegida
 
@@ -95,7 +97,12 @@ Só `Success` ou `true` contam como sucesso. Uma pendência só sai por conferê
 - Ligue cliente e conta por ID. E-mail igual não prova que é a mesma pessoa.
 - Ação da equipe usa a lista refeita no servidor e a marca da linha exibida, com `check_token`.
 - Resposta que pode trazer senha, PIN ou token não vai para o Module Log.
-- Só o titular do cliente (`is_owner` em `GetUserPermissions`) abre o painel, conferido antes de pedir o token. O token abre a conta inteira na ResellerClub e não passa por HTML, log nem mensagem de erro.
+- Só o titular do cliente (`is_owner` em `GetUserPermissions`) abre o painel, conferido antes de pedir o token. O token abre a conta inteira na ResellerClub e não passa por HTML, log nem mensagem de erro. Serviço de e-mail não abre o painel.
+- Ação do cliente nas contas de e-mail segue esta ordem: POST, `check_token`, titular, chave de uso único, trava do serviço, vínculo e situação, conta na lista do pedido, nova conferência local e envio. O pedido vem do vínculo, nunca do formulário.
+- Só o texto de `Aviso` chega ao cliente. O das outras exceções fica no Activity Log.
+- A leitura das contas só termina na resposta que a API real dá além da última página: `SUCCESS`, `users` vazio e a mensagem exata `No Records found`. Qualquer outro vazio torna a lista indisponível. Não conclua o fim pelo tamanho da página: ele não está confirmado.
+- O formato `{"response":{...}}` só é aberto nas rotas `mail/`, e uma situação de fora que não seja sucesso prevalece.
+- Encaminhamentos usam os métodos de administrador (`add-admin-forwards`, `delete-admin-forwards`): a documentação marca os de usuário como em descontinuação.
 - Mudança de comportamento exige um teste em `tests/run.php`.
 
 ## Testes
