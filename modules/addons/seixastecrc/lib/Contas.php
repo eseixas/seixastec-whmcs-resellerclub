@@ -73,6 +73,8 @@ class Contas
         $this->pedidos->inalterado($p, $v);
         try {
             $r = $this->api->executar("mail/user/$metodo.json", ['order-id' => $v->pedido, 'email' => $conta['original'] ?? $email] + $params);
+        } catch (DominioNaoConfirmado $e) {
+            throw new Aviso("O domínio $dominio ainda não foi confirmado, e nada foi alterado. Crie no DNS dele o registro TXT (SPF) que está na lista de registros DNS desta página. A propagação pode demorar: aguarde e tente de novo.", 0, $e);
         } catch (ApiException $e) {
             throw new Aviso($e->getCode() === 0
                 ? "Não recebemos a confirmação da ResellerClub sobre $email. A ação pode ter sido feita: confira a lista antes de repetir."

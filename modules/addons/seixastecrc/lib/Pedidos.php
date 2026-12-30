@@ -15,6 +15,9 @@ class Pedidos
     private const ADICIONAIS = ['cpu' => 'cpu_1', 'ram' => 'ram_1'];
     public const ADICIONAIS_ATUAIS = ['nenhum' => 'Sem adicionais', 'cpu_1' => 'CPU', 'ram_1' => 'RAM', 'cpu_1,ram_1' => 'CPU e RAM'];
 
+    /** Segundos antes de cada consulta que confere uma resposta incerta. Na API real, a contratação levou 4 s para terminar. */
+    private const ESPERAS = [2, 3, 5];
+
     public function __construct(private Api $api)
     {
     }
@@ -124,10 +127,51 @@ class Pedidos
         } catch (ApiException $e) {
             if ($e->getCode() !== 0) {
                 Capsule::table(self::TABELA)->where('servico', $v->servico)->where('operacao', $op)->update(['operacao' => null]);
+                throw $e;
             }
-            throw $e;
+            $e = self::incerta($e);
+            if ($tipo !== 'encerrar' || !$this->conferirIncerta((int) $v->servico, $tipo, $e, fn() => ($this->remoto($v->familia, (int) $v->pedido)['entity.currentstatus'] ?? '') === 'Deleted')) {
+                throw $e;
+            }
         }
         self::concluir((int) $v->servico, $op);
+    }
+
+    /** A mensagem original pode trazer texto da ResellerClub: daqui em diante, log e WHMCS recebem só o diagnóstico. */
+    private static function incerta(ApiException $e, string $complemento = ''): ApiException
+    {
+        return new ApiException(Api::INCERTA . ' ' . $e->diagnostico() . $complemento, 0);
+    }
+
+    /**
+     * Depois de uma resposta incerta, consulta por pouco tempo se a operação aconteceu. Só lê: nada é reenviado.
+     * Devolve se $conferir provou a operação; sem prova, a pendência continua.
+     */
+    private function conferirIncerta(int $servico, string $tipo, \RuntimeException $motivo, callable $conferir): bool
+    {
+        $registrar = fn(string $texto) => logActivity("SeixasTec ResellerClub: $tipo no serviço #$servico ficou sem confirmação. $texto");
+        $registrar($motivo->getMessage());
+        try {
+            foreach (self::ESPERAS as $segundos) {
+                sleep($segundos);
+                if ($conferir()) {
+                    $registrar('A consulta à ResellerClub confirmou a operação.');
+                    return true;
+                }
+            }
+            $registrar('A consulta à ResellerClub não provou a operação. A pendência continua.');
+        } catch (\RuntimeException $e) {
+            $registrar('A consulta à ResellerClub não concluiu. ' . ($e instanceof ApiException ? $e->diagnostico() : $e->getMessage()) . ' A pendência continua.');
+        }
+        return false;
+    }
+
+    /** O pedido informado na resposta é o desta contratação e já está ativo. */
+    private function contratou(int $pedido, string $familia, string $dominio, int $customer, array $antes): bool
+    {
+        $o = $this->remoto($familia, $pedido);
+        return $o && !in_array($pedido, $antes, true) && strcasecmp($o['entity.description'], $dominio) === 0 && (int) $o['entity.customerid'] === $customer
+            && $o['entity.currentstatus'] === 'Active' && !Capsule::table(self::TABELA)->where('pedido', $pedido)->exists();
     }
 
     /** O id distingue duas operações do mesmo serviço: quem resolve uma tela antiga não alcança a operação nova. */
@@ -136,12 +180,26 @@ class Pedidos
         return json_encode(['id' => bin2hex(random_bytes(6)), 'tipo' => $tipo, 'desde' => date('Y-m-d H:i')] + $dados);
     }
 
-    /** IDs dos pedidos do domínio na família, menos os excluídos. */
-    private function doDominio(string $familia, string $dominio): array
+    /** Pedidos do domínio na família, em qualquer situação: ID => registro. */
+    private function todosDoDominio(string $familia, string $dominio): array
     {
-        $r = array_filter($this->api->buscar("$familia/search.json", ['domain-name' => $dominio]), fn($o) => strcasecmp($o['entity.description'] ?? '', $dominio) === 0
-            && !in_array($o['entity.currentstatus'] ?? '', ['Deleted', 'Archived'], true));
-        return array_map('intval', array_values(array_column($r, 'orders.orderid')));
+        return array_column(array_filter($this->api->buscar("$familia/search.json", ['domain-name' => $dominio]), fn($o) => strcasecmp($o['entity.description'], $dominio) === 0), null, 'orders.orderid');
+    }
+
+    /** IDs dos pedidos que não foram excluídos. */
+    private static function abertos(array $pedidos): array
+    {
+        return array_keys(array_filter($pedidos, fn($o) => !in_array($o['entity.currentstatus'], ['Deleted', 'Archived'], true)));
+    }
+
+    /** Nenhum pedido aberto do domínio na família: outro seria compra repetida. Devolve os IDs dos excluídos. */
+    private function semPedido(string $familia, string $dominio): array
+    {
+        $pedidos = $this->todosDoDominio($familia, $dominio);
+        if ($abertos = self::abertos($pedidos)) {
+            throw new \RuntimeException('O domínio já tem na ResellerClub o pedido ' . implode(', ', $abertos) . ' desta família. Nada foi enviado: vincule-o em Addons > SeixasTec ResellerClub > Serviços.');
+        }
+        return array_keys($pedidos);
     }
 
     /** A API não documenta como desligar a renovação automática do Cloud Hosting: com ela ligada, a fatura paga compraria um segundo período. */
@@ -211,7 +269,7 @@ class Pedidos
             if ($aconteceu) {
                 throw new \RuntimeException('Vincule o pedido na lista de pedidos sem serviço, abaixo.');
             }
-            if ($novos = $this->doDominio($v->familia, $op['dominio'])) {
+            if ($novos = self::abertos($this->todosDoDominio($v->familia, $op['dominio']))) {
                 throw new \RuntimeException('O pedido ' . implode(', ', $novos) . " existe na ResellerClub para {$op['dominio']}. Vincule-o em vez de liberar.");
             }
             $q->whereNull('pedido')->delete();
@@ -436,10 +494,7 @@ class Pedidos
                 return false;
             }
             $this->semMovimentacao($dominio);
-            // Com a lista vazia aqui, um pedido que aparecer depois saiu desta contratação.
-            if ($existentes = $this->doDominio($familia, $dominio)) {
-                throw new \RuntimeException("O domínio já tem na ResellerClub o pedido " . implode(', ', $existentes) . ' desta família. Nada foi enviado: vincule-o em Addons > SeixasTec ResellerClub > Serviços.');
-            }
+            $this->semPedido($familia, $dominio);
             $op = self::operacao('criar', ['dominio' => $dominio, 'faturas' => $faturas]);
             return Capsule::table(self::TABELA)->insert($linha + ['operacao' => $op]);
         };
@@ -451,6 +506,8 @@ class Pedidos
         $reserva = fn() => Capsule::table(self::TABELA)->where('servico', $servico)->where('operacao', $op);
         try {
             $titulares = $this->semMovimentacao($dominio); // o domínio pode ter mudado de cliente durante as consultas
+            // Última consulta antes do envio: um pedido desta lista não é a compra.
+            $antes = $this->semPedido($familia, $dominio);
             Capsule::connection()->transaction(function () use ($p, $servico, $periodo, $faturas, $meses, $dominio, $titulares) {
                 // Com a linha travada, dono, produto, domínio, situação e cobrança são conferidos no mesmo instante, sem edição no meio.
                 Capsule::table('tblhosting')->where('id', $servico)->lockForUpdate()->first();
@@ -474,12 +531,19 @@ class Pedidos
         } catch (ApiException $e) {
             if ($e->getCode() !== 0) {
                 $reserva()->delete();
+                throw $e;
             }
-            throw $e;
+            $informado = $e->pedido;
+            $incerta = self::incerta($e, $informado ? " Pedido informado na resposta: $informado." : '');
         }
-        $pedido = Rc::id(is_array($r) ? $r['entityid'] ?? null : null);
+        $pedido = Rc::id(is_array($r ?? null) ? $r['entityid'] ?? null : null);
         if (!$pedido) {
-            throw new \RuntimeException('A ResellerClub respondeu à contratação sem informar o pedido. Resolva em Addons > SeixasTec ResellerClub > Serviços.');
+            $incerta ??= new \RuntimeException('A ResellerClub respondeu à contratação sem informar o pedido. Resolva em Addons > SeixasTec ResellerClub > Serviços. Campos recebidos: ' . Api::campos($r) . '.');
+            // Só o número vindo na resposta identifica a compra: um pedido novo do domínio pode ter sido feito por fora.
+            if (empty($informado) || !$this->conferirIncerta($servico, 'criar', $incerta, fn() => $this->contratou($informado, $familia, $dominio, (int) $dados['customer-id'], $antes))) {
+                throw $incerta;
+            }
+            $pedido = $informado;
         }
         Capsule::connection()->transaction(function () use ($reserva, $pedido, $servico, $faturas) {
             if (!$reserva()->update(['pedido' => $pedido, 'operacao' => null])) {

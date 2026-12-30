@@ -1,8 +1,8 @@
 ---
 title: Addon SeixasTec ResellerClub para WHMCS
 date: 2026-12-29
-versao: 1.2.0
-status: 1.2.0 instalada em produção; criar caixa, senhas, contratação e renovação ainda sem teste na API real
+versao: 1.3.0
+status: 1.2.0 instalada em produção; 1.3.0 testada só com API simulada; criar caixa com sucesso, senhas e renovação ainda sem teste na API real
 tags: [whmcs, resellerclub, addon]
 ---
 # Addon SeixasTec ResellerClub
@@ -39,7 +39,7 @@ Um pacote com duas partes: o addon (`modules/addons/seixastecrc`) e o módulo de
 | Consulta de disponibilidade (API Whois Server) | O WHMCS já consulta pelo registrador: Domain Pricing > Lookup Provider |
 | Mover domínios entre sub-revendas | A conta usa clientes diretos; não encontrei esse uso |
 | Sobrescrever nameservers | Está desligado hoje e o WHMCS tem nameservers padrão |
-| Resposta automática, catch-all, listas, aliases e armazenamento extra de e-mail | Fora da 1.2.0 |
+| Resposta automática, catch-all, listas, aliases e armazenamento extra de e-mail | Fora do escopo |
 | Remover CPU/RAM adicional | A documentação não descreve o campo com o ID do adicional |
 | Trocar o plano de Cloud Hosting | Não localizei método na API |
 | Trocar o plano de Reseller Hosting | A API exige um prazo novo em meses inteiros ([documentação](https://manage.resellerclub.com/kb/answer/1322)), e o WHMCS cobra só a diferença até o vencimento: a revenda pagaria os meses a mais |
@@ -65,6 +65,7 @@ Um pacote com duas partes: o addon (`modules/addons/seixastecrc`) e o módulo de
 - A renovação compra o período cobrado na fatura, registrado quando ela nasce, e não o ciclo atual do serviço. Fatura sem período registrado não renova.
 - O plano de cada pedido fica no vínculo. O addon não troca plano: o Change Package é recusado antes de qualquer compra. Troque pelo painel da ResellerClub e refaça o vínculo. Para o cliente não pagar por um upgrade que o módulo recusa, não ofereça upgrade entre planos de hospedagem no WHMCS.
 - Os vínculos pertencem a uma revenda e a um ambiente (produção ou teste). Se o registrador passar a usar outra, o addon para; veja [Troca de revenda](#troca-de-revenda).
+- Contratação ou encerramento sem confirmação é conferido na ResellerClub por cerca de 10 segundos. A contratação só é concluída se a resposta trouxer o número do pedido (`entityid`) e esse pedido for da família, do domínio e do cliente certos, estiver ativo, sem vínculo e fora da lista lida logo antes do envio; o encerramento, só se o pedido estiver `Deleted`. Fora disso, a operação fica pendente; sem o `entityid`, o addon não procura candidatos, porque um pedido novo do domínio pode ter sido feito por fora. A compra nunca é reenviada.
 - Se o vencimento já avançou na ResellerClub, a próxima tentativa encerra a pendência sem comprar de novo.
 - O acesso único existe só nos serviços de hospedagem. Ele abre a conta inteira do cliente na ResellerClub e só funciona com o serviço **Active** no WHMCS e para o titular do cliente. Usuário convidado é recusado, mesmo com a permissão de acesso único (`productsso`), e vê só um aviso de falha; o motivo fica no Activity Log. O botão fica só na página do serviço, na área do cliente, e não depende de servidor associado.
 - Nos serviços de e-mail, o titular gerencia as contas na própria página do serviço: caixas, senhas, suspensão, exclusão e encaminhamentos. O painel da ResellerClub não abre, nem por envio manual do formulário. Usuário convidado não vê a lista nem executa ações.
@@ -99,14 +100,14 @@ Requisitos: PHP 8.1 ou superior e registrador ResellerClub ativo no WHMCS, com c
 O zip não fica no repositório. Gere-o a partir da tag, já com o que vai para o servidor:
 
 ```bash
-git archive --format=zip -o seixastecrc-1.2.0.zip v1.2.0 modules README.md
+git archive --format=zip -o seixastecrc-1.3.0.zip v1.3.0 modules README.md
 ```
 
 ```bash
 # No servidor do WHMCS. Ajuste os três valores.
 WHMCS=/home/USUARIO/public_html/billing
 BANCO=NOME_DO_BANCO
-PACOTE=/root/seixastecrc-1.2.0.zip
+PACOTE=/root/seixastecrc-1.3.0.zip
 
 set -euo pipefail
 php -v | head -1
@@ -134,7 +135,7 @@ Depois, no WHMCS: Configuration > System Settings > Addon Modules, ative **Seixa
 
 ## Atualização
 
-Para quem já tem o addon instalado. Não desative o addon: a troca é só de arquivos, e da 1.1.1 para a 1.2.0 não há mudança no banco. Gere o zip como na instalação.
+Para quem já tem o addon instalado. Não desative o addon: a troca é só de arquivos, e da 1.2.0 para a 1.3.0 não há mudança no banco. Gere o zip como na instalação.
 
 `GUARDA` precisa ficar no mesmo sistema de arquivos do WHMCS e fora da pasta pública do site. As duas versões são preparadas e conferidas ali; se algo falhar até esse ponto, o site não foi tocado. A troca só move pastas.
 
@@ -142,7 +143,7 @@ Para quem já tem o addon instalado. Não desative o addon: a troca é só de ar
 # No servidor do WHMCS, como root e na mesma sessão. Ajuste os três valores.
 WHMCS=/home/USUARIO/public_html/billing
 GUARDA=/home/USUARIO
-PACOTE=/root/seixastecrc-1.2.0.zip
+PACOTE=/root/seixastecrc-1.3.0.zip
 TROCA="$GUARDA/seixastecrc-troca-$(date +%Y%m%d-%H%M%S)"
 echo "Pasta desta troca: $TROCA"
 
@@ -162,7 +163,7 @@ mkdir -m 700 "$TROCA"
 unzip -tq "$PACOTE"
 unzip -q "$PACOTE" 'modules/*' -d "$TROCA/nova"
 test -f "$TROCA/nova/modules/servers/seixastecrc/seixastecrc.php"
-grep "'version' => '1.2.0'" "$TROCA/nova/modules/addons/seixastecrc/seixastecrc.php" # a versão do pacote
+grep "'version' => '1.3.0'" "$TROCA/nova/modules/addons/seixastecrc/seixastecrc.php" # a versão do pacote
 chown -R --reference="$WHMCS/configuration.php" "$TROCA/nova/modules"
 
 # 3. Copiar e conferir a versão atual
@@ -297,10 +298,12 @@ php tests/run.php
 
 ## Não verificado
 
-- Contratação, renovação e encerramento de serviço na API real.
+- Renovação e mudança de contas ou adicionais na API real.
+- Formato das respostas de `add.json` e `delete.json`. Na API real, as duas operações foram feitas, mas o addon não reconheceu a resposta como `Success` nem `true`. O Activity Log mostra só o código HTTP e os nomes dos campos recebidos.
+- A conferência automática de contratação e encerramento, na API real. A [documentação](https://manage.resellerclub.com/kb/answer/2949) lista `entityid` na resposta de `add.json`, mas não se sabe se ele vem enquanto a ação está em execução; se não vier, a contratação fica pendente para vínculo manual.
 - A recusa do painel e das contas de e-mail a um usuário convidado, em um WHMCS real.
-- Contas de e-mail: criar caixa, redefinir senha e trocar senha na API real. A documentação não informa a unidade do espaço (tratada como KB), o nome do campo da senha redefinida (são aceitos só `newPassword`, `newPasswd`, `password` e `passwd`; se vier outro, o Activity Log mostra os nomes recebidos), a resposta da busca em um pedido sem contas (presumida igual à da página além do fim, vista na API real), as regras de senha nem se a caixa guarda cópia do que encaminha.
-- Situações que a ResellerClub devolve em cada operação. Só `Success` ou `true` contam como concluído; qualquer outra vira pendência para você conferir.
+- Contas de e-mail: criar caixa com sucesso (sem o SPF no DNS a ResellerClub recusa, e o cliente é orientado), redefinir senha e trocar senha na API real. A documentação não informa a unidade do espaço (tratada como KB), o nome do campo da senha redefinida (são aceitos só `newPassword`, `newPasswd`, `password` e `passwd`; se vier outro, o Activity Log mostra os nomes recebidos), a resposta da busca em um pedido sem contas (presumida igual à da página além do fim, vista na API real), as regras de senha nem se a caixa guarda cópia do que encaminha.
+- Situações que a ResellerClub devolve em cada operação. Só `Success` ou `true` contam como concluído. Contratação e encerramento também são conferidos na pesquisa; o resto vira pendência para você conferir.
 - Se o WHMCS mantém o ID do item ao dividir e juntar faturas. A documentação diz que os itens são movidos, sem citar o ID. Teste com duas faturas antes de usar essas funções; se o ID mudar, o Renew pode ser recusado ou repetir uma cobrança já usada.
 - Se a consulta de saldo aceita a própria revenda.
 - Se `<familia>/search.json` filtra por `domain-name` e já mostra um pedido recém-criado. Disso dependem a recusa de contratar em domínio que já tem pedido da família e a de liberar uma pendência com pedido criado.

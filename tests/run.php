@@ -13,6 +13,7 @@ class Menu { static $servico = null; static function context($x) { return $x ===
 // Ganchos e módulo de servidor criam a própria Api: o cURL é trocado aqui para nada sair da máquina.
 eval('namespace SeixasTec\Rc;
     function header($h, $r = true, $c = 0) { $GLOBALS["cabecalhos"][] = [$h, $c]; if (!empty($GLOBALS["pararNoRedirecionamento"]) && str_starts_with($h, "Location:")) throw new \\LogicException("redirecionou"); }
+    function sleep($s) { $GLOBALS["esperas"][] = $s; if ($GLOBALS["aoEsperar"] ?? null) $GLOBALS["aoEsperar"](); return 0; }
     function file_get_contents($f, ...$a) { return $f === "php://input" ? $GLOBALS["corpo"] : \\file_get_contents($f, ...$a); }
     function curl_init($u) { return (object) ["u" => $u, "c" => null]; }
     function curl_setopt_array($h, $o) {}
@@ -105,7 +106,7 @@ $transporte = function ($m, $url, $corpo) use (&$rotas, &$chamadas, &$donos, &$n
     $q = $m === 'GET' ? parse_url($url, PHP_URL_QUERY) : $corpo;
     $chamadas[] = [$m, $caminho, $q];
     parse_str($q, $x);
-    if (str_ends_with($caminho, '/search.json') && isset($x['order-id'], Rc::FAMILIAS[substr($caminho, 0, -12)])) { if ($aoBuscar) $aoBuscar(); return [200, json_encode(['recsindb' => '1', '1' => ['orders.endtime' => $prazos[$x['order-id']] ?? null, 'entity.currentstatus' => $situacoes[$x['order-id']] ?? 'Active', 'orders.orderid' => $x['order-id'], 'entity.customerid' => $donos[$x['order-id']] ?? 100, 'entity.description' => $nomes[$x['order-id']] ?? 'outro.com']])]; }
+    if (str_ends_with($caminho, '/search.json') && isset($x['order-id'], Rc::FAMILIAS[substr($caminho, 0, -12)])) { if ($aoBuscar) $aoBuscar(); if (is_array($situacoes[$x['order-id']] ?? null)) return $situacoes[$x['order-id']]; return [200, json_encode(['recsindb' => '1', '1' => ['orders.endtime' => $prazos[$x['order-id']] ?? null, 'entity.currentstatus' => $situacoes[$x['order-id']] ?? 'Active', 'orders.orderid' => $x['order-id'], 'entity.customerid' => $donos[$x['order-id']] ?? 100, 'entity.description' => $nomes[$x['order-id']] ?? 'outro.com']])]; }
     $r = $rotas[$caminho] ?? [400, '{"status":"ERROR","message":"rota ' . $caminho . '"}'];
     if ($r instanceof Closure) $r = $r($q);
     return is_int($r[0] ?? null) ? $r : [200, json_encode($r)];
@@ -705,12 +706,108 @@ $rotas['eelite/us/search.json'] = ['recsindb' => '0'];
 $ped->resolver($pend(), false);
 ok(!Pedidos::pendentes(), 'M03: compra que não aconteceu é liberada');
 $rotas['eelite/us/add.json'] = ['entityid' => '900', 'actionstatus' => 'Pending'];
+$situacoes[900] = 'InActive';
 falha(fn() => $ped->criar($e), 'não confirmou', 'RC-01: contratação pendente não é concluída');
 ok(Pedidos::pendentes()[$pend()]['tipo'] === 'criar', 'RC-01: reserva mantida');
+unset($situacoes[900]);
 $ocupada = true;
 falha(fn() => $ped->resolver($pend(), false), 'em andamento', 'R2-03: operação em envio não é resolvida');
 $ocupada = false;
 $ped->resolver($pend(), false);
+// Contratação sem confirmação: só o pedido informado na resposta (entityid) pode ser concluído. A situação intermediária real é desconhecida; esta é inventada.
+$novoPedido = fn(array $x = []) => $x + ['orders.orderid' => '900', 'entity.description' => 'NOVO.com', 'entity.customerid' => '100', 'entity.currentstatus' => 'Active'];
+$lista = fn(array ...$x) => ['recsindb' => (string) count($x)] + ($x ? array_combine(range(1, count($x)), $x) : []);
+$ausente = [200, '{"recsindb":"0"}'];
+$incerta = ['entityid' => '902', 'eaqid' => '77', 'actionstatus' => 'inventada', 'actionstatusdesc' => 'MARCADOR_PRIVADO'];
+$nomes[902] = 'NOVO.com';
+Manager::table('tblinvoiceitems')->insert(['id' => 99, 'invoiceid' => 99, 'type' => 'Hosting', 'relid' => 10]);
+Manager::table('tblinvoices')->insert(['id' => 99, 'status' => 'Paid']);
+Pedidos::registrarFatura(99);
+$usada = fn() => (int) Manager::table(Pedidos::FATURAS)->where('item', 99)->value('usada');
+// $vistas: o que a consulta do 902 mostra em cada espera (a última se repete). $externos: a lista do domínio depois do envio.
+$tentar = function (array $vistas, ?array $externos = null, ?array $antes = null) use (&$rotas, &$situacoes, &$aoEsperar, &$esperas, &$log, $lista, $novoPedido, $conta, $ped, $e) {
+    [$rotas['eelite/us/search.json'], $esperas, $log, $compras] = [$antes ?? $lista(), [], [], $conta('eelite/us/add.json')];
+    $enviada = $rotas['eelite/us/add.json'];
+    // O pedido externo 900 aparece no instante do envio, antes da primeira consulta.
+    $rotas['eelite/us/add.json'] = function () use (&$rotas, $enviada, $externos, $lista, $novoPedido) { $rotas['eelite/us/search.json'] = $externos ?? $lista($novoPedido()); return $enviada; };
+    $aoEsperar = function () use (&$situacoes, &$esperas, $vistas) { $situacoes[902] = $vistas[min(count($esperas), count($vistas)) - 1]; };
+    try { $ped->criar($e); $erro = ''; } catch (RuntimeException $x) { $erro = $x->getMessage(); }
+    $aoEsperar = null;
+    unset($situacoes[902]);
+    $rotas['eelite/us/add.json'] = $enviada;
+    ok($conta('eelite/us/add.json') === $compras + 1, 'incerta: uma compra só');
+    ok(!str_contains($erro . implode("\n", preg_grep('/^SeixasTec/', $log)), 'MARCADOR'), 'incerta: texto da API fora do log e da exceção');
+    return $erro;
+};
+$pendente = function (string $nome) use (&$rotas, $lista, $conta, $ped, $e, $pend, $usada) {
+    $op = Pedidos::pendentes()[$pend()];
+    ok($op['tipo'] === 'criar' && Manager::table(Pedidos::TABELA)->where('servico', 10)->value('pedido') === null && $usada() === 0, "incerta, $nome: pendente, sem vínculo e com a fatura livre");
+    $total = $conta('eelite/us/add.json');
+    falha(fn() => $ped->criar($e), 'sem confirmação', "incerta, $nome: repetição bloqueada");
+    ok($conta('eelite/us/add.json') === $total, "incerta, $nome: nada recomprado");
+    $rotas['eelite/us/search.json'] = $lista();
+    $ped->resolver($pend(), false);
+};
+$concluida = function (string $nome) use ($usada) {
+    $v = Pedidos::vinculo(10);
+    ok($v->pedido == 902 && $v->contas == 5 && $v->customer == 100 && !Pedidos::pendentes() && $usada() === 1, "incerta, $nome: vincula o 902 e consome a fatura");
+    Manager::table(Pedidos::TABELA)->where('servico', 10)->delete();
+    Manager::table(Pedidos::FATURAS)->where('item', 99)->update(['usada' => 0]);
+};
+$rotas['eelite/us/add.json'] = $incerta;
+$dois = $lista($novoPedido(), $novoPedido(['orders.orderid' => '902']));
+foreach (['externo antes da compra' => [[$ausente, 'Active'], null, [2, 3]], 'externo ao mesmo tempo' => [['Active'], $dois, [2]], 'demora até a terceira consulta' => [[$ausente, 'InActive', 'Active'], $dois, [2, 3, 5]]] as $nome => [$vistas, $externos, $tempos]) {
+    ok($tentar($vistas, $externos) === '' && $esperas === $tempos, "incerta, $nome: conclui");
+    ok(str_contains(implode("\n", $log), 'Campos recebidos: entityid, eaqid, actionstatus, actionstatusdesc. Pedido informado na resposta: 902.'), "incerta, $nome: diagnóstico no log");
+    $concluida($nome);
+}
+$marcador = [500, '{"status":"ERROR","message":"MARCADOR_PRIVADO"}'];
+foreach (['só o externo aparece' => [[$ausente], 3], 'ainda inativo' => [['InActive'], 3], 'excluído' => [['Deleted'], 3], 'consulta com 500' => [[$marcador], 1], 'consulta recusada' => [[[403, $marcador[1]]], 1], 'pesquisa inválida' => [[[200, 'false']], 1]] as $nome => [$vistas, $consultas]) {
+    ok(str_contains($tentar($vistas), 'Pedido informado na resposta: 902.') && count($esperas) === $consultas, "incerta, $nome: não conclui");
+    if ($consultas === 1 && $vistas[0][0] !== 200) ok(str_contains(implode("\n", $log), "não concluiu. HTTP {$vistas[0][0]}. Campos recebidos: status, message. A pendência"), "incerta, $nome: diagnóstico da consulta");
+    $pendente($nome);
+}
+$nomes[902] = 'x.novo.com';
+ok($tentar(['Active']) !== '', 'incerta, outro domínio: não conclui');
+$pendente('outro domínio');
+$nomes[902] = 'NOVO.com';
+$donos[902] = 200;
+ok($tentar(['Active']) !== '', 'incerta, outro customer: não conclui');
+$pendente('outro customer');
+unset($donos[902]);
+Manager::table(Pedidos::TABELA)->insert(['servico' => 12, 'cliente' => 1, 'pedido' => 902, 'familia' => 'eelite/us', 'customer' => 100, 'plano' => '', 'contas' => 1, 'conta' => '1']);
+ok($tentar(['Active']) !== '', 'incerta, já vinculado: não conclui');
+$pendente('já vinculado');
+Manager::table(Pedidos::TABELA)->where('servico', 12)->delete();
+ok($tentar(['Active'], null, $lista($novoPedido(['orders.orderid' => '902', 'entity.currentstatus' => 'Deleted']))) !== '', 'incerta, pedido da lista anterior ao envio: não conclui');
+$pendente('pedido da lista anterior ao envio');
+// Sem entityid válido em resposta 2xx legível, nem se consulta: o pedido novo visível pode ser de outra compra.
+foreach (['504' => [504, ''], 'erro 500 com entityid' => [500, '{"status":"ERROR","message":"MARCADOR_PRIVADO","entityid":"902"}'], '502 com entityid' => [502, '{"entityid":"902"}'], 'corpo ilegível' => [200, '{"entityid":"902"'],
+    'campo ausente' => ['actionstatus' => 'inventada'], 'sucesso sem o pedido' => ['actionstatus' => 'Success'], 'número solto' => [200, '902'], 'só no texto' => ['actionstatus' => 'inventada', 'actionstatusdesc' => 'entityid 902'],
+    'entityid zero' => ['entityid' => '0'] + $incerta, 'entityid com texto' => ['entityid' => '902x'] + $incerta, 'entityid em lista' => ['entityid' => ['902']] + $incerta] as $nome => $rotas['eelite/us/add.json']) {
+    $erro = $tentar(['Active'], $lista($novoPedido(['orders.orderid' => '902'])));
+    ok($erro !== '' && !str_contains($erro, 'Pedido informado') && $esperas === [], "incerta, $nome: não procura candidatos");
+    $pendente($nome);
+}
+// Recusa explícita com entityid: nada pendente, nada consultado.
+foreach ([[400, '{"status":"ERROR","message":"recusada","entityid":"902"}'], ['actionstatus' => 'Failed', 'actionstatusdesc' => 'recusada', 'entityid' => '902']] as $rotas['eelite/us/add.json']) {
+    [$rotas['eelite/us/search.json'], $esperas] = [$lista(), []];
+    falha(fn() => $ped->criar($e), 'recusada', 'recusa com entityid');
+    ok(!$esperas && !Pedidos::pendentes() && !Manager::table(Pedidos::TABELA)->where('servico', 10)->exists() && $usada() === 0, 'recusa com entityid: nada vinculado nem consumido');
+}
+// Pedido aberto que só surge na última consulta antes do envio: a compra nem sai.
+$vez = 0;
+$compras = $conta('eelite/us/add.json');
+$rotas['eelite/us/search.json'] = function () use (&$vez, $lista, $novoPedido) { return ++$vez === 1 ? $lista() : $lista($novoPedido()); };
+falha(fn() => $ped->criar($e), 'já tem na ResellerClub o pedido 900', 'pedido aberto na última consulta');
+ok($vez === 2 && $conta('eelite/us/add.json') === $compras && !Pedidos::pendentes(), 'pedido aberto na última consulta: nada enviado nem reservado');
+unset($nomes[902]);
+foreach (['tblinvoiceitems' => 'id', 'tblinvoices' => 'id', Pedidos::FATURAS => 'item'] as $tabela => $campo) Manager::table($tabela)->where($campo, 99)->delete();
+$esperas = [];
+$rotas['eelite/us/search.json'] = $lista();
+$rotas['eelite/us/add.json'] = [400, '{"status":"ERROR","message":"recusada"}'];
+falha(fn() => $ped->criar($e), 'recusada', 'recusa explícita');
+ok(!$esperas && !Pedidos::pendentes(), 'recusa explícita não espera nem deixa pendência');
 $rotas['eelite/us/add.json'] = ['entityid' => '900', 'actionstatus' => 'Success'];
 Manager::table('tblinvoiceitems')->insert(['id' => 100, 'invoiceid' => 100, 'type' => 'Hosting', 'relid' => 10]);
 Manager::table('tblinvoices')->insert(['id' => 100, 'status' => 'Paid']);
@@ -963,6 +1060,43 @@ falha(fn() => $ped->encerrar($sv(12, 'novo.com', 'eelite/us')), 'sem vínculo', 
 $rotas['eelite/us/delete.json'] = [200, 'false'];
 falha(fn() => $ped->encerrar($e), 'recusou', 'A02: exclusão recusada');
 ok(Pedidos::vinculo(10)->pedido == 900, 'A02: vínculo mantido');
+// Encerramento sem confirmação: só a situação Deleted na consulta conclui. O formato real da resposta é desconhecido; este é inventado.
+$rotas['eelite/us/delete.json'] = ['formatonovo' => 'valor-secreto'];
+$gravado = (array) Manager::table(Pedidos::TABELA)->where('servico', 10)->first();
+foreach (['Active' => ['Active', 3], 'Pending Delete Restorable' => ['Pending Delete Restorable', 3], 'inválida' => ['', 1], 'HTTP 503' => [[503, ''], 1], 'pedido ausente' => [[200, '{"recsindb":"0"}'], 3]] as $st => [$remota, $consultas]) {
+    $esperas = [];
+    $aoEsperar = function () use (&$situacoes, $remota) { $situacoes[900] = $remota; };
+    $total = $conta('eelite/us/delete.json');
+    falha(fn() => $ped->encerrar($e), 'não confirmou', "encerramento incerto, consulta \"$st\"");
+    ok(Pedidos::pendentes()[$pend()]['tipo'] === 'encerrar' && count($esperas) === $consultas && $conta('eelite/us/delete.json') === $total + 1, "encerramento incerto, consulta \"$st\": pendência mantida, sem reenvio");
+    $aoEsperar = null;
+    unset($situacoes[900]);
+    falha(fn() => $ped->encerrar($e), 'operação sem confirmação', 'encerramento pendente bloqueia repetição');
+    ok($conta('eelite/us/delete.json') === $total + 1, 'encerramento pendente: nada reenviado');
+    $ped->resolver($pend(), false);
+}
+$comum = $rotas['eelite/us/delete.json'];
+$rotas['eelite/us/delete.json'] = $marcador;
+foreach ([500, 403] as $codigo) {
+    $log = [];
+    $aoEsperar = function () use (&$situacoes, $marcador, $codigo) { $situacoes[900] = [$codigo, $marcador[1]]; };
+    $erro = falha(fn() => $ped->encerrar($e), 'HTTP 500. Campos recebidos: status, message.', "encerramento, marcador, consulta $codigo")->getMessage();
+    $atividade = implode("\n", preg_grep('/^SeixasTec/', $log));
+    ok(!str_contains($erro . $atividade, 'MARCADOR') && str_contains($atividade, "não concluiu. HTTP $codigo. Campos recebidos: status, message."), "encerramento, marcador, consulta $codigo: só o diagnóstico");
+    $aoEsperar = null;
+    unset($situacoes[900]);
+    $ped->resolver($pend(), false);
+}
+$rotas['eelite/us/delete.json'] = $comum;
+$esperas = [];
+$aoEsperar = function () use (&$situacoes, &$esperas) { if (count($esperas) === 2) $situacoes[900] = 'Deleted'; };
+$total = $conta('eelite/us/delete.json');
+$ped->encerrar($e);
+ok(Manager::table(Pedidos::TABELA)->count() === 0 && $esperas === [2, 3] && $conta('eelite/us/delete.json') === $total + 1, 'encerramento incerto e pedido Deleted: conclui sem reenvio');
+ok(str_contains(implode("\n", $log), 'encerrar no serviço #10 ficou sem confirmação. A ResellerClub não confirmou a conclusão. Confira no painel antes de repetir. HTTP 200. Campos recebidos: formatonovo.'), 'encerramento incerto: nomes dos campos no log');
+$aoEsperar = null;
+unset($situacoes[900]);
+Manager::table(Pedidos::TABELA)->insert($gravado);
 $rotas['eelite/us/delete.json'] = ['actionstatus' => 'Success'];
 $ped->encerrar($e);
 ok(Manager::table(Pedidos::TABELA)->count() === 0, 'encerramento');
@@ -974,7 +1108,22 @@ $rotas['cloudsites/linux/us/addon/add.json'] = function ($q) { return str_contai
 falha(fn() => $ped->criar($cl), 'renovação automática', 'R11-01: cloud exige confirmação');
 ok($conta('cloudsites/linux/us/add.json') === 0, 'R11-01: nada contratado');
 conf('cloud_manual', 'on');
+// Outra família: sem entityid fica pendente e não compra adicionais; com ele, a consulta conclui e segue para os adicionais.
+[$certo, $buscaAntes, $guardadas] = [$rotas['cloudsites/linux/us/add.json'], $rotas['cloudsites/linux/us/search.json'], $chamadas];
+$rotas['cloudsites/linux/us/add.json'] = [504, ''];
+falha(fn() => $ped->criar($cl), 'HTTP 504', 'incerta, cloud sem entityid');
+ok(Pedidos::pendentes() && $conta('cloudsites/linux/us/addon/add.json') === 0, 'incerta, cloud sem entityid: nenhum adicional comprado');
+$ped->resolver($pend(), false);
+$rotas['cloudsites/linux/us/add.json'] = ['entityid' => '901', 'actionstatus' => 'inventada'];
+$situacoes[901] = 'InActive';
+falha(fn() => $ped->criar($cl), 'Pedido informado na resposta: 901', 'incerta, cloud inativo');
+ok(Pedidos::pendentes() && $conta('cloudsites/linux/us/addon/add.json') === 0, 'incerta, cloud inativo: nenhum adicional comprado');
+unset($situacoes[901]);
+$ped->resolver($pend(), false);
+$chamadas = $guardadas;
 falha(fn() => $ped->criar($cl), 'sem ram', 'R2-09: adicional recusado');
+ok(Pedidos::vinculo(11)->pedido == 901, 'incerta, cloud: pedido vinculado');
+[$rotas['cloudsites/linux/us/add.json'], $rotas['cloudsites/linux/us/search.json']] = [$certo, $buscaAntes];
 $rotas['cloudsites/linux/us/addon/add.json'] = ['actionstatus' => 'Success'];
 $ped->criar($cl);
 ok($conta('cloudsites/linux/us/add.json') === 1, 'R2-09: repetição não recontrata');
@@ -1594,6 +1743,13 @@ ok(str_contains(ob_get_clean(), 'Marque a confirmação') && count(Pedidos::pend
 ob_start();
 seixastecrc_executar($api, 'operacao_liberar', ['itens' => [$pend()], 'confirmo' => '1']);
 ok(str_contains(ob_get_clean(), 'operação resolvida') && !Pedidos::pendentes(), 'tela: libera');
+$comum = $rotas['eelite/us/delete.json'];
+$rotas['eelite/us/delete.json'] = $marcador;
+$log = [];
+$devolvido = seixastecrc_TerminateAccount($e);
+ok(str_contains($devolvido, 'HTTP 500. Campos recebidos: status, message.') && !str_contains($devolvido . implode("\n", preg_grep('/^SeixasTec/', $log)), 'MARCADOR') && Pedidos::pendentes(), 'módulo: texto da API não volta ao WHMCS nem vai ao log');
+$ped->resolver($pend(), false);
+$rotas['eelite/us/delete.json'] = $comum;
 $_SERVER['REMOTE_ADDR'] = '1.2.3.4';
 $ocupada = true;
 ok(str_contains(seixastecrc_SuspendAccount($e), 'em andamento'), 'R2-01: uma execução por serviço');
@@ -1840,6 +1996,18 @@ foreach ([
     [$aviso, $posts, , $novo] = $enviar($s);
     ok($aviso[0] === 'danger' && str_contains($aviso[1], $texto) && !str_contains($aviso[1], 'interno') && count($posts) === 1 && str_contains($novo, 'não conseguiu suspender'), 'contas: escrita respondida com ' . json_encode($r) . ' não é repetida');
 }
+// Resposta real de mail/user/add.json em domínio sem SPF; a senha é acrescentada para provar que o texto recebido não passa.
+$addAntes = $rotas['mail/user/add.json'];
+foreach (['', ' Se&nha<1>"'] as $extra) {
+    $rotas['mail/user/add.json'] = ['response' => ['status' => 'FAILURE', 'message' => 'Please verify domain ownership by adding spf records to your DNS.' . $extra, 'errorCode' => 'unknown exception']];
+    [$aviso, $posts, , $novo] = $enviar($nova);
+    ok($aviso[0] === 'danger' && str_contains($aviso[1], 'novo.com ainda não foi confirmado') && str_contains($aviso[1], 'registro TXT (SPF)') && str_contains($aviso[1], 'propagação') && !str_contains($aviso[1], 'senha') && count($posts) === 1, 'contas: sem SPF, o cliente lê o motivo certo');
+    ok(str_contains($novo, 'falta o registro SPF') && !preg_match('/nha<1|verify domain/', $novo . json_encode([$aviso, $_SESSION])), 'contas: sem SPF, texto da API e senha não vazam');
+}
+foreach ([['response' => ['status' => 'FAILURE', 'message' => 'Password is weak', 'errorCode' => 'x']], [400, '{"status":"ERROR","message":"x"}']] as $rotas['mail/user/add.json']) ok(str_contains($enviar($nova)[0][1], 'pode precisar ser mais forte'), 'contas: outra recusa ao criar segue genérica');
+$rotas['mail/user/add.json'] = [500, '{"status":"ERROR","message":"Please verify domain ownership"}'];
+ok(str_contains($enviar($nova)[0][1], 'confira a lista antes'), 'contas: HTTP 500 continua incerto, mesmo com esse texto');
+$rotas['mail/user/add.json'] = $addAntes;
 $rotas['mail/user/change-password.json'] = [400, '{"status":"ERROR","message":"senha Velha%1 ruim"}'];
 [$aviso, , , $novo] = $enviar($troca);
 ok(str_contains($aviso[1], 'recusou') && !preg_match('/Velha|Outra/', $novo . json_encode([$aviso, $_SESSION])), 'contas: erro da API não vaza a senha');

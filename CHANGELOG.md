@@ -4,6 +4,21 @@ tags: [whmcs, resellerclub, changelog]
 ---
 # Histórico
 
+## 1.3.0 (2026-12-29)
+
+Testada só com API simulada.
+
+### Corrigido
+
+- Contratação e encerramento feitos pela ResellerClub terminavam como "não confirmou" quando a resposta vinha em formato desconhecido. Agora o addon consulta a ResellerClub por alguns segundos e conclui sozinho se houver prova: na contratação, o pedido informado na resposta (`entityid`) ativo e conferido; no encerramento, o pedido `Deleted`. Sem prova, a pendência continua. Nada é reenviado.
+- Criar caixa em domínio sem SPF no DNS culpava a senha. O cliente agora lê que falta confirmar o domínio e qual registro criar.
+
+### Alterado
+
+- Tela das contas de e-mail e da senha redefinida com visual novo.
+- Operação de serviço sem confirmação registra no Activity Log e devolve ao WHMCS só um texto fixo, o código HTTP e os nomes dos campos recebidos. O texto da ResellerClub não é repassado.
+- A contratação consulta os pedidos do domínio mais uma vez, logo antes do envio.
+
 ## 1.2.0 (2026-12-29)
 
 Encaminhamentos, suspensão, reativação e exclusão conferidos na API real. Criar caixa, redefinir e trocar senha, só com API simulada.

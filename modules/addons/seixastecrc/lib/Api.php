@@ -6,6 +6,25 @@ use WHMCS\Database\Capsule;
 /** Código 0 = sem resposta confiável: a operação pode ter sido executada na ResellerClub. */
 class ApiException extends \RuntimeException
 {
+    /**
+     * $diagnostico: o que pode ir para o log e a tela quando a mensagem traz texto recebido da ResellerClub.
+     * $pedido: o entityid de uma resposta 2xx legível que não confirma nem recusa. Recusa, erro e resposta ilegível nunca o trazem.
+     */
+    public function __construct(string $mensagem = '', int $codigo = 0, ?\Throwable $anterior = null, private ?string $diagnostico = null, public readonly ?int $pedido = null)
+    {
+        parent::__construct($mensagem, $codigo, $anterior);
+    }
+
+    /** O erro sem nenhum texto da resposta: só código HTTP e nomes dos campos. */
+    public function diagnostico(): string
+    {
+        return $this->diagnostico ?? $this->getMessage();
+    }
+}
+
+/** Recusa das rotas de e-mail enquanto o SPF do domínio não está no DNS. */
+class DominioNaoConfirmado extends ApiException
+{
 }
 
 /** Cliente da HTTP API legada: https://manage.resellerclub.com/kb/answer/744 */
@@ -61,6 +80,10 @@ class Api
         return $this->chamar('POST', $caminho, $params);
     }
 
+    public const INCERTA = 'A ResellerClub não confirmou a conclusão. Confira no painel antes de repetir.';
+
+    private int $http = 0;
+
     /** POST que só retorna com sucesso confirmado. Qualquer resposta que não seja sucesso nem recusa explícita é incerta. */
     public function executar(string $caminho, array $params = []): mixed
     {
@@ -73,7 +96,13 @@ class Api
             return $r;
         }
         // O texto da resposta pode repetir a senha ou a chave: fica só no log, onde os segredos são ocultados.
-        throw new ApiException('A ResellerClub não confirmou a conclusão. Confira no painel antes de repetir.' . ($caminho === self::REDEFINIR ? ' Campos recebidos: ' . self::campos($r) . '.' : ''), 0);
+        $diagnostico = self::resumo($this->http, $r);
+        throw new ApiException(self::INCERTA . " $diagnostico", 0, null, $diagnostico, Rc::id(is_array($r) ? $r['entityid'] ?? null : null));
+    }
+
+    private static function resumo(int $http, mixed $r): string
+    {
+        return "HTTP $http. Campos recebidos: " . self::campos($r) . '.';
     }
 
     /** Só os nomes dos campos de uma resposta, para diagnosticar um formato novo sem registrar valores. */
@@ -82,13 +111,13 @@ class Api
         $nomes = [];
         $percorrer = function (array $dados, string $pai) use (&$percorrer, &$nomes) {
             foreach ($dados as $nome => $valor) {
-                $nome = is_int($nome) ? '[]' : (preg_match('/^[A-Za-z][A-Za-z_-]{0,39}$/D', $nome) ? $nome : '?'); // nome fora do comum pode ser um valor
+                $nome = is_int($nome) ? '[]' : (preg_match('/^((orders|entity|entitytype|customer)\.)?[A-Za-z][A-Za-z_-]{0,39}$/D', $nome) ? $nome : '?'); // nome fora do comum pode ser um valor
                 $nomes["$pai$nome"] = true;
                 is_array($valor) && $percorrer($valor, "$pai$nome.");
             }
         };
         is_array($r) && $percorrer($r, '');
-        return implode(', ', array_slice(array_keys($nomes), 0, 30)) ?: 'nenhum';
+        return implode(', ', array_slice(array_keys($nomes), 0, 30)) ?: 'nenhum (' . get_debug_type($r) . ')';
     }
 
     /** Percorre todas as páginas de um método search.json. Se a lista mudar no meio, um registro pode trocar de página e sumir: recusa. */
@@ -162,15 +191,20 @@ class Api
         } catch (ApiException $e) {
             $erro = str_replace($segredos, '***', $e->getMessage());
             $this->registrar($caminho, $visiveis, $erro, $segredos);
-            throw new ApiException($erro, 0);
+            throw new ApiException($erro, 0, null, 'Falha de rede, sem resposta HTTP.');
         }
+        $this->http = $http;
         $this->registrar($caminho, $visiveis, "HTTP $http\n" . ($temSenha || str_starts_with($caminho, 'customers/') || str_ends_with($caminho, '/details.json') ? '(resposta omitida: dados do cliente, token ou senha)' : $bruto), $segredos);
         try {
             return self::interpretar($http, $bruto, str_starts_with($caminho, 'mail/'));
         } catch (ApiException $e) {
+            // Texto visto na API real. Só é comparado: em chamada com senha, a mensagem recebida não sai daqui.
+            if ($e->getCode() !== 0 && str_starts_with($caminho, 'mail/') && stripos($e->getMessage(), 'verify domain ownership') !== false) {
+                throw new DominioNaoConfirmado('A ResellerClub recusou porque o domínio ainda não foi confirmado: falta o registro SPF no DNS.', $e->getCode());
+            }
             // A resposta pode repetir a senha com qualquer combinação de escapes: a mensagem dela não sai daqui.
             throw new ApiException($temSenha ? "A ResellerClub recusou ou não confirmou uma chamada com senha (HTTP $http). A mensagem foi omitida; confira os dados no painel."
-                : str_replace($segredos, '***', $e->getMessage()), $e->getCode());
+                : str_replace($segredos, '***', $e->getMessage()), $e->getCode(), null, self::resumo($http, json_decode($bruto, true)));
         }
     }
 

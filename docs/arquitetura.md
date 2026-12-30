@@ -1,7 +1,7 @@
 ---
 title: Arquitetura do addon SeixasTec ResellerClub
 date: 2026-12-29
-versao: 1.2.0
+versao: 1.3.0
 tags: [whmcs, resellerclub, arquitetura]
 ---
 # Arquitetura
@@ -83,11 +83,12 @@ sequenceDiagram
     else recusa explícita
         A->>A: libera a operação
     else sem resposta, 5xx ou resposta incerta
-        A->>A: mantém a pendência e bloqueia repetição
+        A->>R: na contratação com entityid na resposta, consulta esse pedido até três vezes
+        A->>A: conclui se ele for o da compra e estiver ativo; senão, mantém a pendência e bloqueia repetição
     end
 ```
 
-Só `Success` ou `true` contam como sucesso. Uma pendência só sai por conferência na aba **Serviços** ou, na renovação, quando o vencimento já avançou na ResellerClub.
+Só `Success` ou `true` contam como sucesso. Uma pendência só sai por conferência na aba **Serviços**, na renovação quando o vencimento já avançou na ResellerClub, ou logo após o envio, se a consulta ao pedido provar a contratação ou o encerramento. Um pedido novo do domínio não prova a contratação: ele pode ter sido feito por fora.
 
 ## Regras para quem alterar o código
 
