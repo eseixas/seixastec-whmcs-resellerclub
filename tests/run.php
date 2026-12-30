@@ -8,8 +8,10 @@ use SeixasTec\Rc\{Api, ApiException, Clientes, Dominios, Importacoes, Pedidos, P
 define('WHMCS', true);
 class_alias(Manager::class, 'WHMCS\Database\Capsule');
 eval('namespace WHMCS\Module; abstract class AbstractWidget {}');
+eval('namespace WHMCS\Authentication; class CurrentUser { function user() { return $GLOBALS["usuario"]; } }');
 // Ganchos e módulo de servidor criam a própria Api: o cURL é trocado aqui para nada sair da máquina.
 eval('namespace SeixasTec\Rc;
+    function header($h, $r = true, $c = 0) { $GLOBALS["cabecalhos"][] = [$h, $c]; }
     function curl_init($u) { return (object) ["u" => $u, "c" => null]; }
     function curl_setopt_array($h, $o) {}
     function curl_setopt($h, $o, $v) { $h->c = $v; }
@@ -43,6 +45,12 @@ function localAPI($c, $d) {
     $whmcs[] = [$c, $d];
     if ($aoChamar) $aoChamar($c, $d);
     if ($c === $falhaWhmcs) return ['result' => 'error', 'message' => "falha simulada em $c"];
+    if ($c === 'GetUserPermissions') {
+        // formato conferido no WHMCS 9.1.2; [usuário][cliente] => titular?
+        $titular = [7 => [1 => true], 8 => [1 => false], 9 => [2 => true]][$d['user_id']][$d['client_id']] ?? null;
+        return $titular === null ? ['result' => 'error', 'message' => 'User is not associated with client']
+            : array_diff_key(array_replace(['result' => 'success', 'user_id' => $d['user_id'], 'client_id' => $d['client_id'], 'is_owner' => $titular, 'permissions' => ['profile', 'products', 'manageproducts', 'productsso']], $GLOBALS['trocarNaPermissao'] ?? []), array_flip($GLOBALS['semNaPermissao'] ?? []));
+    }
     if ($c === 'AddOrder' && isset($d['domaintype'])) Manager::table('tbldomains')->insert(['id' => 77, 'orderid' => 9, 'userid' => $d['clientid'], 'domain' => $d['domain'][0], 'status' => 'Pending', 'registrationperiod' => $d['regperiod'][0]]);
     if ($c === 'AddOrder' && isset($d['pid'])) Manager::table('tblhosting')->insert(['id' => 88, 'orderid' => 9, 'userid' => $d['clientid'], 'packageid' => $d['pid'][0], 'domain' => $d['domain'][0], 'billingcycle' => 'Annually', 'domainstatus' => 'Pending']);
     if ($c === 'AddOrder' && $falhaWhmcs === 'depois') throw new RuntimeException('conexão perdida');
@@ -1570,11 +1578,70 @@ $ocupada = true;
 ok(str_contains(seixastecrc_SuspendAccount($e), 'em andamento'), 'R2-01: uma execução por serviço');
 $ocupada = false;
 ok(array_sum($travas) === 0, 'travas liberadas');
-ok(seixastecrc_ServiceSingleSignOn($e)['success'] && !seixastecrc_ServiceSingleSignOn(['serviceid' => 999])['success'], 'módulo: acesso único');
 $ca = seixastecrc_ClientArea($e);
 ok($ca['vars']['registros'][0]['type'] === 'MX' && seixastecrc_ClientArea(['serviceid' => 999])['vars']['indisponivel'], 'módulo: área do cliente');
 ok(isset(seixastecrc_AdminServicesTabFields($e)['Pedido na ResellerClub']) && isset(seixastecrc_ConfigOptions()['Produto']), 'módulo: ficha');
-ok($ca['vars']['servico'] === 10 && str_contains(file_get_contents("$raiz/servers/seixastecrc/templates/clientarea.tpl"), 'id={$servico}&amp;dosinglesignon=1'), 'R7-09: botão de acesso ao painel');
+// O acesso único nativo exige servidor associado ("Server ID not found."): nada do módulo pode depender dele.
+$tpl = file_get_contents("$raiz/servers/seixastecrc/templates/clientarea.tpl");
+ok(!str_contains($tpl, 'dosinglesignon') && !function_exists('seixastecrc_ServiceSingleSignOn') && !isset(seixastecrc_MetaData()['ServiceSingleSignOnLabel']), 'painel: sem o acesso único nativo');
+ok(preg_match('/<form method="post" action="clientarea\.php\?action=productdetails".*?<\/form>/s', $tpl, $form) === 1, 'painel: botão envia POST');
+preg_match_all('/name="(\w+)" value="([^"]+)"/', $form[0], $campos);
+ok(array_combine($campos[1], $campos[2]) === ['id' => '{$servico}', 'modop' => 'custom', 'a' => 'painel'] && $ca['vars']['servico'] === 10, 'R7-09: botão chama a função do módulo');
+ok(str_contains($form[0], '{$campo_token nofilter}') && $ca['vars']['campo_token'] === generate_token(), 'painel: botão leva o token do WHMCS');
+ok(in_array($campos[2][2], seixastecrc_ClientAreaAllowedFunctions(), true) && function_exists("seixastecrc_{$campos[2][2]}"), 'painel: função liberada ao cliente');
 ok(is_file("$raiz/servers/seixastecrc/{$ca['templatefile']}.tpl"), 'módulo: modelo existe');
 
-echo "$n verificações passaram\n";
+// Recusas do painel: mensagem amigável, motivo no Activity Log, nenhum token pedido e nenhum redirecionamento.
+$cabecalhos = [];
+$usuario = (object) ['id' => 7];
+$_SERVER['REQUEST_METHOD'] = 'POST';
+$_POST = ['token' => 't'];
+$recusa = function (string $motivo, string $nome, array $p) use (&$log, &$chamadas, &$cabecalhos) {
+    $antes = count($log);
+    $pedidos = count($chamadas);
+    $r = seixastecrc_painel($p);
+    $novas = json_encode(array_slice($chamadas, $pedidos));
+    ok(str_starts_with($r, 'Não foi possível abrir o painel agora') && !$cabecalhos && !str_contains($novas, 'generate-login-token'), "painel recusado: $nome");
+    ok(str_contains(implode('', array_slice($log, $antes)), $motivo), "painel, motivo no log: $nome");
+};
+$_SERVER['REQUEST_METHOD'] = 'GET';
+$recusa('não veio do botão', 'GET', $e);
+$_SERVER['REQUEST_METHOD'] = 'POST';
+$_POST = [];
+$recusa('token inválido', 'sem token', $e);
+$_POST = ['token' => 't'];
+$usuario = null;
+$recusa('Nenhum usuário', 'sem usuário logado', $e);
+$usuario = (object) ['id' => 8];
+ok(in_array('productsso', localAPI('GetUserPermissions', ['user_id' => 8, 'client_id' => 1])['permissions'], true), 'painel: o convidado do teste tem productsso');
+$recusa('não confirmou o usuário #8 como titular', 'convidado com productsso', $e);
+$usuario = (object) ['id' => 9];
+$recusa('not associated', 'titular de outro cliente', $e);
+$usuario = (object) ['id' => 7];
+foreach (['is_owner', 'user_id', 'client_id'] as $campo) {
+    $semNaPermissao = [$campo];
+    $recusa('não confirmou', "resposta sem $campo", $e);
+}
+$semNaPermissao = [];
+foreach ([['is_owner' => 1], ['user_id' => 8], ['client_id' => 2]] as $trocarNaPermissao) {
+    $recusa('não confirmou', 'resposta com ' . json_encode($trocarNaPermissao), $e);
+}
+$trocarNaPermissao = [];
+Manager::table('tblhosting')->where('id', 10)->update(['domainstatus' => 'Suspended']);
+$recusa('não está ativo', 'serviço suspenso', $e);
+Manager::table('tblhosting')->where('id', 10)->update(['domainstatus' => 'Active']);
+$recusa('sem vínculo', 'serviço sem vínculo', ['serviceid' => 999] + $e);
+
+// Sucesso, por último: o módulo redireciona e encerra a requisição, sem devolver nada ao WHMCS.
+$retornou = false;
+register_shutdown_function(function () use (&$n, &$log, &$cabecalhos, &$retornou) {
+    if ($retornou) return;
+    ok(end($cabecalhos) === ['Location: https://painel.ex.com/servlet/AutoLoginServlet?userLoginId=TOK%2B1&role=customer', 303], 'painel: abre para o titular em serviço sem servidor');
+    ok(!str_contains(implode('', $log), 'TOK') && ob_get_length() === 0, 'painel: token fora do log e do HTML');
+    ob_end_flush();
+    echo "$n verificações passaram\n";
+});
+ob_start();
+seixastecrc_painel($e);
+$retornou = true;
+ok(false, 'painel: a requisição não foi encerrada');

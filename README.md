@@ -1,22 +1,22 @@
 ---
 title: Addon SeixasTec ResellerClub para WHMCS
 date: 2026-12-29
-versao: 1.1.0
-status: não instalado; testado só com API simulada
+versao: 1.1.1
+status: 1.1.1 instalada em produção; contratação e renovação ainda sem teste na API real
 tags: [whmcs, resellerclub, addon]
 ---
 # Addon SeixasTec ResellerClub
 
 Um pacote com duas partes: o addon (`modules/addons/seixastecrc`) e o módulo de provisionamento (`modules/servers/seixastecrc`). Código próprio, escrito a partir da documentação pública da ResellerClub e do WHMCS.
 
-> [!warning] Ainda sem teste na API real
-> Os testes simulam a API da ResellerClub e a do WHMCS. O primeiro uso deve seguir a ordem de [Validação](#validação), começando pelas telas de leitura.
+> [!warning] Contratação e renovação ainda sem teste na API real
+> Em produção só foram conferidas consultas de clientes, domínios e serviços, a movimentação de um domínio e o botão do painel, aberto pelo titular. Os testes automáticos simulam a API da ResellerClub e a do WHMCS. O primeiro uso deve seguir a ordem de [Validação](#validação), começando pelas telas de leitura.
 
 ## Documentação
 
 | Arquivo | Conteúdo |
 | --- | --- |
-| Este README | Instalação, validação, migração, reversão e solução de pendências |
+| Este README | Instalação, atualização, validação, migração, reversão e solução de pendências |
 | [docs/arquitetura.md](docs/arquitetura.md) | Componentes, tabelas, ganchos, cron e regras de segurança do código |
 | [docs/revisao.md](docs/revisao.md) | Revisões do Codex e do Gemini e limites delas |
 | [docs/catalogo-resellerclub-mods.md](docs/catalogo-resellerclub-mods.md) | Módulos comerciais comparados com a API |
@@ -65,7 +65,7 @@ Um pacote com duas partes: o addon (`modules/addons/seixastecrc`) e o módulo de
 - O plano de cada pedido fica no vínculo. O addon não troca plano: o Change Package é recusado antes de qualquer compra. Troque pelo painel da ResellerClub e refaça o vínculo. Para o cliente não pagar por um upgrade que o módulo recusa, não ofereça upgrade entre planos de hospedagem no WHMCS.
 - Os vínculos pertencem a uma revenda e a um ambiente (produção ou teste). Se o registrador passar a usar outra, o addon para; veja [Troca de revenda](#troca-de-revenda).
 - Se o vencimento já avançou na ResellerClub, a próxima tentativa encerra a pendência sem comprar de novo.
-- O acesso único abre a conta inteira do cliente na ResellerClub e só funciona com o serviço **Active** no WHMCS. Vale também para o botão da equipe.
+- O acesso único abre a conta inteira do cliente na ResellerClub e só funciona com o serviço **Active** no WHMCS e para o titular do cliente. Usuário convidado é recusado, mesmo com a permissão de acesso único (`productsso`), e vê só um aviso de falha; o motivo fica no Activity Log. O botão fica só na página do serviço, na área do cliente, e não depende de servidor associado.
 - Cada serviço guarda o número do pedido e o cliente dono. Se o serviço mudar de cliente no WHMCS, o acesso ao painel e as operações param até você reconciliar o dono.
 - Antes de cada operação e de mostrar dados do pedido, o addon confere na ResellerClub se ele ainda está na conta do cliente. Se saiu, ou se a consulta falhar, a operação para.
 - Os parâmetros recebidos do WHMCS são comparados com o cadastro atual do serviço. Se o cliente, o produto, o domínio ou as opções mudaram nesse meio-tempo, nada é enviado.
@@ -94,14 +94,14 @@ Requisitos: PHP 8.1 ou superior e registrador ResellerClub ativo no WHMCS, com c
 O zip não fica no repositório. Gere-o a partir da tag, já com o que vai para o servidor:
 
 ```bash
-git archive --format=zip -o seixastecrc-1.1.0.zip v1.1.0 modules README.md
+git archive --format=zip -o seixastecrc-1.1.1.zip v1.1.1 modules README.md
 ```
 
 ```bash
 # No servidor do WHMCS. Ajuste os três valores.
 WHMCS=/home/USUARIO/public_html/billing
 BANCO=NOME_DO_BANCO
-PACOTE=/root/seixastecrc-1.1.0.zip
+PACOTE=/root/seixastecrc-1.1.1.zip
 
 set -euo pipefail
 php -v | head -1
@@ -126,6 +126,88 @@ Depois, no WHMCS: Configuration > System Settings > Addon Modules, ative **Seixa
 - O preço de domínio de cada período é o valor por ano daquele período vezes o número de anos, como a [ResellerClub documenta](https://manage.resellerclub.com/kb/servlet/KBServlet/faq907.html). Período vendido no WHMCS e sem preço na ResellerClub fica como está e aparece como aviso. Se a gravação mudaria esse período em outra moeda, o cron retém o TLD. A promoção vale só para o registro de 1 ano e não é gravada depois de vencer. A que já foi gravada continua no WHMCS até a sincronização seguinte: com **Aplicar promoções de TLD**, ligue também **Cron: preços de TLD**.
 - Domínio só é importado se o WHMCS tiver preço de renovação de 1 ano para o TLD dele (2 anos no `.ai`).
 - Contratação sem fatura só acontece em serviço que nunca foi cobrado, e nunca se o domínio já tiver pedido da mesma família na ResellerClub: nesse caso, vincule o pedido.
+
+## Atualização
+
+Para quem já tem o addon instalado. Não desative o addon: a troca é só de arquivos, e da 1.1.0 para a 1.1.1 não há mudança no banco. Gere o zip como na instalação.
+
+`GUARDA` precisa ficar no mesmo sistema de arquivos do WHMCS e fora da pasta pública do site. As duas versões são preparadas e conferidas ali; se algo falhar até esse ponto, o site não foi tocado. A troca só move pastas.
+
+```bash
+# No servidor do WHMCS, como root e na mesma sessão. Ajuste os três valores.
+WHMCS=/home/USUARIO/public_html/billing
+GUARDA=/home/USUARIO
+PACOTE=/root/seixastecrc-1.1.1.zip
+TROCA="$GUARDA/seixastecrc-troca-$(date +%Y%m%d-%H%M%S)"
+echo "Pasta desta troca: $TROCA"
+
+(
+set -euo pipefail
+umask 022
+
+# 1. Conferir o lugar
+case "$(realpath "$GUARDA")/" in */public_html/*|"$(realpath "$WHMCS")"/*) echo "GUARDA está dentro do site"; exit 1;; esac
+for parte in addons servers; do
+    test -d "$WHMCS/modules/$parte/seixastecrc"
+    test "$(stat -c %d "$GUARDA")" = "$(stat -c %d "$WHMCS/modules/$parte/seixastecrc")"
+done
+mkdir -m 700 "$TROCA"
+
+# 2. Preparar e conferir a versão nova
+unzip -tq "$PACOTE"
+unzip -q "$PACOTE" 'modules/*' -d "$TROCA/nova"
+test -f "$TROCA/nova/modules/servers/seixastecrc/seixastecrc.php"
+grep "'version' => '1.1.1'" "$TROCA/nova/modules/addons/seixastecrc/seixastecrc.php" # a versão do pacote
+chown -R --reference="$WHMCS/configuration.php" "$TROCA/nova/modules"
+
+# 3. Copiar e conferir a versão atual
+for parte in addons servers; do
+    mkdir -p "$TROCA/anterior/$parte" "$TROCA/retirada/$parte"
+    cp -a "$WHMCS/modules/$parte/seixastecrc" "$TROCA/anterior/$parte/"
+    diff -r "$WHMCS/modules/$parte/seixastecrc" "$TROCA/anterior/$parte/seixastecrc"
+done
+(cd "$TROCA/anterior" && find . -type f -exec sha256sum {} +) > "$TROCA/anterior.sha256"
+
+# 4. Trocar, só com mv
+for parte in addons servers; do
+    mv -T "$WHMCS/modules/$parte/seixastecrc" "$TROCA/retirada/$parte/seixastecrc"
+    mv -T "$TROCA/nova/modules/$parte/seixastecrc" "$WHMCS/modules/$parte/seixastecrc"
+done
+echo "Atualização concluída"
+)
+```
+
+Sem a linha "Atualização concluída", a troca pode ter parado no meio: volte à versão anterior com os comandos abaixo. Eles servem também para desfazer uma atualização completa, podem ser repetidos e funcionam se faltar uma das pastas no site. A versão anterior é conferida antes de qualquer mudança, e nada é apagado.
+
+```bash
+# Use a pasta mostrada no início da atualização.
+WHMCS=/home/USUARIO/public_html/billing
+TROCA=/home/USUARIO/seixastecrc-troca-AAAAMMDD-HHMMSS
+
+(
+set -euo pipefail
+
+# 1. Conferir a versão anterior e preparar uma cópia dela
+(cd "$TROCA/anterior" && sha256sum --quiet -c ../anterior.sha256)
+VOLTA=$(mktemp -d "$TROCA/volta-XXXXXX")
+mkdir "$VOLTA/retirada"
+cp -a "$TROCA/anterior" "$VOLTA/pronta"
+diff -r "$TROCA/anterior" "$VOLTA/pronta"
+test -d "$VOLTA/pronta/addons/seixastecrc"
+test -d "$VOLTA/pronta/servers/seixastecrc"
+
+# 2. Trocar, só com mv
+for parte in addons servers; do
+    if test -e "$WHMCS/modules/$parte/seixastecrc"; then
+        mv -T "$WHMCS/modules/$parte/seixastecrc" "$VOLTA/retirada/$parte"
+    fi
+    mv -T "$VOLTA/pronta/$parte/seixastecrc" "$WHMCS/modules/$parte/seixastecrc"
+done
+echo "Versão anterior de volta"
+)
+```
+
+Depois de validar a versão nova, a pasta da troca pode ser apagada.
 
 ## Validação
 
@@ -209,7 +291,8 @@ php tests/run.php
 
 ## Não verificado
 
-- Nenhuma chamada foi feita à API real: a integração atual do WHMCS está recusando a chave.
+- Contratação, renovação e encerramento de serviço na API real.
+- A recusa do painel a um usuário convidado, em um WHMCS real.
 - Situações que a ResellerClub devolve em cada operação. Só `Success` ou `true` contam como concluído; qualquer outra vira pendência para você conferir.
 - Se o WHMCS mantém o ID do item ao dividir e juntar faturas. A documentação diz que os itens são movidos, sem citar o ID. Teste com duas faturas antes de usar essas funções; se o ID mudar, o Renew pode ser recusado ou repetir uma cobrança já usada.
 - Se a consulta de saldo aceita a própria revenda.
@@ -220,7 +303,6 @@ php tests/run.php
 - Campo `orders.creationdt` da pesquisa de domínios. Sem ele, nenhuma transferência é ativada sozinha.
 - Resposta de `actions/search-current.json` quando não há ação. Se vier como erro, a transferência não é ativada sozinha.
 - `GET_LOCK` no banco do servidor. Existe em MySQL e MariaDB; em cluster com mais de um nó de escrita, a trava vale só no nó que a recebeu.
-- Versão do PHP do servidor do WHMCS.
 - Nome e obrigatoriedade das colunas das opções configuráveis e do modelo de e-mail no WHMCS 9.1.2. Elas não fazem parte da API documentada.
 - Formato de `products/plan-details.json` e `products/category-keys-mapping.json`. Se vier diferente, a aba mostra lista vazia ou "plano N", sem gravar nada.
 - Preços do Enterprise Email usam o mesmo formato do Business Email, por suposição.

@@ -9,7 +9,7 @@ use SeixasTec\Rc\{Api, Pedidos, Rc};
 
 function seixastecrc_MetaData()
 {
-    return ['DisplayName' => 'SeixasTec ResellerClub', 'APIVersion' => '1.1', 'RequiresServer' => false, 'ServiceSingleSignOnLabel' => 'Abrir painel de gerenciamento'];
+    return ['DisplayName' => 'SeixasTec ResellerClub', 'APIVersion' => '1.1', 'RequiresServer' => false];
 }
 
 function seixastecrc_ConfigOptions()
@@ -68,14 +68,27 @@ function seixastecrc_ChangePassword(array $params)
     return seixastecrc_acao_servico('trocarSenha', $params);
 }
 
-function seixastecrc_ServiceSingleSignOn(array $params)
+/** O que o cliente pode chamar por modop=custom. O botão fica em templates/clientarea.tpl. */
+function seixastecrc_ClientAreaAllowedFunctions()
+{
+    return ['Abrir painel de gerenciamento' => 'painel'];
+}
+
+/** Não usa ServiceSingleSignOn: o WHMCS só o chama em serviço com servidor associado, e este módulo não usa servidor. */
+function seixastecrc_painel(array $params)
 {
     try {
-        return ['success' => true, 'redirectTo' => (new Pedidos(Api::doWhmcs()))->entrar($params, $_SERVER['REMOTE_ADDR'])];
+        if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
+            throw new \RuntimeException('O pedido não veio do botão do serviço.');
+        }
+        check_token('WHMCS.default');
+        Rc::exigirTitular((int) $params['userid']);
+        $endereco = (new Pedidos(Api::doWhmcs()))->entrar($params, $_SERVER['REMOTE_ADDR']);
     } catch (\Throwable $e) {
         logActivity("SeixasTec ResellerClub: acesso ao painel do serviço #{$params['serviceid']} falhou. " . $e->getMessage());
-        return ['success' => false, 'errorMsg' => 'Não foi possível abrir o painel agora. Tente de novo em instantes.'];
+        return 'Não foi possível abrir o painel agora. Tente de novo em instantes ou fale com o suporte.';
     }
+    Rc::redirecionar($endereco);
 }
 
 function seixastecrc_AdminServicesTabFields(array $params)
@@ -94,7 +107,7 @@ function seixastecrc_AdminServicesTabFields(array $params)
 
 function seixastecrc_ClientArea(array $params)
 {
-    $vars = ['servico' => (int) $params['serviceid'], 'registros' => [], 'expira' => '', 'indisponivel' => false, 'ativo' => ($params['status'] ?? 'Active') === 'Active'];
+    $vars = ['servico' => (int) $params['serviceid'], 'campo_token' => generate_token(), 'registros' => [], 'expira' => '', 'indisponivel' => false, 'ativo' => ($params['status'] ?? 'Active') === 'Active'];
     try {
         $p = new Pedidos(Api::doWhmcs());
         $d = $p->detalhes($params);

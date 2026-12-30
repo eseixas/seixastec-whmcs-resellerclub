@@ -4,6 +4,17 @@ tags: [whmcs, resellerclub, changelog]
 ---
 # Histórico
 
+## 1.1.1 (2026-12-29)
+
+### Corrigido
+
+- O botão **Abrir painel de gerenciamento** falhava em serviço sem servidor associado (`Server ID not found.`), porque usava o acesso único nativo do WHMCS. Agora ele chama o módulo direto, por POST com token.
+- Só o titular do cliente abre o painel, porque ele dá acesso à conta inteira na ResellerClub. Usuário convidado é recusado, mesmo com a permissão de acesso único do WHMCS (`productsso`).
+
+### Removido
+
+- Acesso único nativo (`ServiceSingleSignOn`), que falhava pelo mesmo motivo onde o WHMCS o oferecesse, inclusive para a equipe.
+
 ## 1.1.0 (2026-12-29)
 
 Primeira versão deste repositório. Ainda não instalada; testada só com API simulada.

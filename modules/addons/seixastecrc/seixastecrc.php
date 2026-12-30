@@ -14,7 +14,7 @@ function seixastecrc_config()
     return [
         'name' => 'SeixasTec ResellerClub',
         'description' => 'Clientes, domínios, preços, e-mail, cloud e revenda da ResellerClub. Usa as credenciais do registrador ResellerClub do WHMCS.',
-        'version' => '1.1.0',
+        'version' => '1.1.1',
         'author' => 'SeixasTec',
         'language' => 'portuguese-br',
         'fields' => [

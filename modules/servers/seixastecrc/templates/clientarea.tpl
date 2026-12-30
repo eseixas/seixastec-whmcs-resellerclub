@@ -1,7 +1,15 @@
 {if $indisponivel}
     <div class="alert alert-warning">Os dados do serviço não estão disponíveis agora. Tente de novo em instantes.</div>
 {/if}
-{if $ativo && !$indisponivel}<p><a class="btn btn-primary" href="clientarea.php?action=productdetails&amp;id={$servico}&amp;dosinglesignon=1" target="_blank" rel="noopener">Abrir painel de gerenciamento</a></p>{/if}
+{if $ativo && !$indisponivel}
+    <form method="post" action="clientarea.php?action=productdetails" target="_blank" rel="noopener">
+        {$campo_token nofilter}
+        <input type="hidden" name="id" value="{$servico}">
+        <input type="hidden" name="modop" value="custom">
+        <input type="hidden" name="a" value="painel">
+        <p><button type="submit" class="btn btn-primary">Abrir painel de gerenciamento</button></p>
+    </form>
+{/if}
 {if $expira}<p>Válido até {$expira|escape}</p>{/if}
 {if $registros}
     <h3>Registros DNS</h3>

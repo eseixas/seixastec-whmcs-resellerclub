@@ -71,6 +71,24 @@ class Rc
         return $r;
     }
 
+    /** O painel abre a conta inteira na ResellerClub: só o titular do cliente entra. Convidado não, mesmo com a permissão productsso. */
+    public static function exigirTitular(int $cliente): void
+    {
+        $usuario = (int) ((new \WHMCS\Authentication\CurrentUser())->user()?->id ?? throw new \RuntimeException('Nenhum usuário da área do cliente está logado.'));
+        $r = self::whmcs('GetUserPermissions', ['user_id' => $usuario, 'client_id' => $cliente]);
+        if (($r['is_owner'] ?? null) !== true || self::id($r['user_id'] ?? null) !== $usuario || self::id($r['client_id'] ?? null) !== $cliente) {
+            throw new \RuntimeException("O WHMCS não confirmou o usuário #$usuario como titular do cliente #$cliente.");
+        }
+    }
+
+    /** Encerra a requisição: o endereço pode ter um token e não deve passar pelo HTML do WHMCS. */
+    public static function redirecionar(string $endereco): never
+    {
+        header('Cache-Control: no-store');
+        header("Location: $endereco", true, 303);
+        exit;
+    }
+
     /**
      * Uma execução por vez para o mesmo nome, em qualquer processo ou servidor que use este banco.
      * A trava é da conexão: se o PHP cair, o banco a libera.

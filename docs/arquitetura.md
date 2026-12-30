@@ -1,7 +1,7 @@
 ---
 title: Arquitetura do addon SeixasTec ResellerClub
 date: 2026-12-29
-versao: 1.1.0
+versao: 1.1.1
 tags: [whmcs, resellerclub, arquitetura]
 ---
 # Arquitetura
@@ -95,6 +95,7 @@ Só `Success` ou `true` contam como sucesso. Uma pendência só sai por conferê
 - Ligue cliente e conta por ID. E-mail igual não prova que é a mesma pessoa.
 - Ação da equipe usa a lista refeita no servidor e a marca da linha exibida, com `check_token`.
 - Resposta que pode trazer senha, PIN ou token não vai para o Module Log.
+- Só o titular do cliente (`is_owner` em `GetUserPermissions`) abre o painel, conferido antes de pedir o token. O token abre a conta inteira na ResellerClub e não passa por HTML, log nem mensagem de erro.
 - Mudança de comportamento exige um teste em `tests/run.php`.
 
 ## Testes
