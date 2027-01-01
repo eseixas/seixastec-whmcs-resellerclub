@@ -4,6 +4,12 @@ tags: [whmcs, resellerclub, changelog]
 ---
 # Histórico
 
+## 1.3.1 (2026-12-31)
+
+### Alterado
+
+- As 6 abas administrativas do addon (`Início`, `Clientes`, `Domínios`, `Preços de TLD`, `Produtos` e `Serviços`) passaram a usar a mesma identidade visual da área do cliente, com CSS restrito a `.rca-wrap`, tabelas densas com rolagem horizontal própria e destaque visual para ações de impacto financeiro, confirmação ou exclusão. Regras, campos, confirmações e textos foram mantidos.
+
 ## 1.3.0 (2026-12-29)
 
 Testada só com API simulada.

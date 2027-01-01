@@ -14,7 +14,7 @@ function seixastecrc_config()
     return [
         'name' => 'SeixasTec ResellerClub',
         'description' => 'Clientes, domínios, preços, e-mail, cloud e revenda da ResellerClub. Usa as credenciais do registrador ResellerClub do WHMCS.',
-        'version' => '1.3.0',
+        'version' => '1.3.1',
         'author' => 'SeixasTec',
         'language' => 'portuguese-br',
         'fields' => [
@@ -99,11 +99,14 @@ function seixastecrc_output($vars)
     $abas = ['inicio' => 'Início', 'clientes' => 'Clientes', 'dominios' => 'Domínios', 'tlds' => 'Preços de TLD', 'produtos' => 'Produtos', 'servicos' => 'Serviços'];
     $aba = isset($abas[$_GET['aba'] ?? '']) ? $_GET['aba'] : 'inicio';
 
-    echo '<ul class="nav nav-tabs admin-tabs">';
+    echo '<div class="rca-wrap">';
+    echo seixastecrc_estilo();
+    echo '<nav class="rca-tabs-nav" aria-label="Seções do addon"><ul class="rca-tabs">';
     foreach ($abas as $id => $nome) {
-        echo '<li class="' . ($id === $aba ? 'active' : '') . '"><a href="' . seixastecrc_e("$link&aba=$id") . '">' . $nome . '</a></li>';
+        $ativa = $id === $aba;
+        echo '<li><a href="' . seixastecrc_e("$link&aba=$id") . '"' . ($ativa ? ' class="rca-active" aria-current="page"' : '') . '>' . $nome . '</a></li>';
     }
-    echo '</ul><div style="padding:15px 0">';
+    echo '</ul></nav><div class="rca-body">';
     try {
         $api = Api::doWhmcs();
         if ($_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -115,7 +118,7 @@ function seixastecrc_output($vars)
     } catch (\Throwable $e) {
         echo seixastecrc_aviso('danger', $e->getMessage());
     }
-    echo '</div>';
+    echo '</div></div>';
 }
 
 /** Executa por item e informa cada resultado. As listas são refeitas aqui: o formulário só envia a seleção. */
@@ -311,9 +314,464 @@ function seixastecrc_e($v): string
     return htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8');
 }
 
+function seixastecrc_estilo(): string
+{
+    return <<<'CSS'
+<style>
+.rca-wrap {
+    --rc-primary: #2b6cb0;
+    --rc-primary-hover: #235893;
+    --rc-primary-soft: #ebf4ff;
+    --rc-primary-border: #bee3f8;
+    --rc-success: #2f855a;
+    --rc-success-bg: #f0fff4;
+    --rc-success-border: #c6f6d5;
+    --rc-warn: #9c4221;
+    --rc-warn-bar: #c05621;
+    --rc-warn-bg: #fffaf0;
+    --rc-warn-border: #fbd38d;
+    --rc-danger: #c53030;
+    --rc-danger-hover: #9b2c2c;
+    --rc-danger-text: #9b2c2c;
+    --rc-danger-bg: #fff5f5;
+    --rc-danger-border: #fed7d7;
+    --rc-info: #2b6cb0;
+    --rc-info-bg: #ebf8ff;
+    --rc-info-border: #bee3f8;
+    --rc-text: #1a202c;
+    --rc-text-muted: #4a5568;
+    --rc-text-subtle: #4a5568;
+    --rc-bg: #ffffff;
+    --rc-surface: #f7fafc;
+    --rc-surface-hover: #f1f5f9;
+    --rc-border: #e2e8f0;
+    --rc-border-strong: #64748b;
+    --rc-border-hover: #475569;
+    --rc-radius: 10px;
+    --rc-radius-sm: 6px;
+    --rc-shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05);
+    --rc-check-svg: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23ffffff' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.5 8.5 6.5 11.5 12.5 4.5'/%3E%3C/svg%3E");
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    font-size: 13.5px;
+    line-height: 1.45;
+    color: var(--rc-text);
+    text-align: left;
+    max-width: 100%;
+    box-sizing: border-box;
+}
+.rca-wrap *, .rca-wrap *::before, .rca-wrap *::after { box-sizing: border-box; }
+.rca-wrap :focus-visible { outline: 2px solid var(--rc-primary); outline-offset: 2px; }
+.rca-wrap .rca-tabs-nav { margin: 0 0 16px; border-bottom: 1px solid var(--rc-border); }
+.rca-wrap .rca-tabs {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 4px;
+}
+.rca-wrap .rca-tabs li { margin: 0; padding: 0; flex: 0 0 auto; }
+.rca-wrap .rca-tabs a {
+    display: inline-flex;
+    align-items: center;
+    padding: 10px 14px;
+    font-size: 13.5px;
+    font-weight: 500;
+    color: var(--rc-text-muted);
+    text-decoration: none;
+    border-bottom: 2px solid transparent;
+    margin-bottom: -1px;
+    border-radius: var(--rc-radius-sm) var(--rc-radius-sm) 0 0;
+    white-space: nowrap;
+    transition: color 0.14s ease, background-color 0.14s ease, border-color 0.14s ease;
+}
+.rca-wrap .rca-tabs a:hover { color: var(--rc-primary); background: var(--rc-surface); text-decoration: none; }
+.rca-wrap .rca-tabs a:focus { outline: none; text-decoration: none; }
+.rca-wrap .rca-tabs a:focus-visible {
+    outline: 2px solid var(--rc-primary);
+    outline-offset: -2px;
+    color: var(--rc-primary);
+    text-decoration: none;
+}
+.rca-wrap .rca-tabs a.rca-active {
+    color: var(--rc-primary);
+    font-weight: 700;
+    border-bottom-color: var(--rc-primary);
+    background: var(--rc-primary-soft);
+}
+.rca-wrap .rca-body { padding: 0; }
+.rca-wrap .rca-alert {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 11px 14px;
+    border-radius: var(--rc-radius-sm);
+    border: 1px solid var(--rc-border);
+    margin: 0 0 14px;
+    font-size: 13.5px;
+    line-height: 1.45;
+}
+.rca-wrap .rca-alert-icon { flex: 0 0 16px; width: 16px; height: 16px; margin-top: 2px; }
+.rca-wrap .rca-alert-body { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.rca-wrap .rca-alert-success { background: var(--rc-success-bg); border-color: var(--rc-success-border); color: #22543d; }
+.rca-wrap .rca-alert-warning { background: var(--rc-warn-bg); border-color: var(--rc-warn-border); color: #7b341e; }
+.rca-wrap .rca-alert-danger  { background: var(--rc-danger-bg); border-color: var(--rc-danger-border); color: #742a2a; }
+.rca-wrap .rca-alert-info    { background: var(--rc-info-bg); border-color: var(--rc-info-border); color: #2a4365; }
+.rca-wrap .rca-card {
+    background: var(--rc-bg);
+    border: 1px solid var(--rc-border);
+    border-radius: var(--rc-radius);
+    margin: 0 0 16px;
+    box-shadow: var(--rc-shadow-sm);
+    overflow: hidden;
+}
+.rca-wrap .rca-card-warn { border-color: var(--rc-warn-border); border-left: 3px solid var(--rc-warn-bar); }
+.rca-wrap .rca-card-danger { border-color: var(--rc-danger-border); border-left: 3px solid var(--rc-danger); }
+.rca-wrap .rca-card-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 12px;
+    padding: 11px 16px;
+    background: var(--rc-surface);
+    border-bottom: 1px solid var(--rc-border);
+}
+.rca-wrap .rca-card-warn .rca-card-head { background: var(--rc-warn-bg); border-bottom-color: var(--rc-warn-border); }
+.rca-wrap .rca-card-danger .rca-card-head { background: var(--rc-danger-bg); border-bottom-color: var(--rc-danger-border); }
+.rca-wrap .rca-card-title-wrap { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.rca-wrap .rca-card-title {
+    margin: 0;
+    padding: 0;
+    font-family: inherit;
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--rc-text);
+    line-height: 1.3;
+    border: 0;
+}
+.rca-wrap .rca-card-warn .rca-card-title { color: #7b341e; }
+.rca-wrap .rca-card-danger .rca-card-title { color: #742a2a; }
+.rca-wrap .rca-pill {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 22px;
+    height: 20px;
+    padding: 0 7px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    font-weight: 700;
+    background: var(--rc-primary-soft);
+    color: var(--rc-primary);
+    font-variant-numeric: tabular-nums;
+}
+.rca-wrap .rca-pill-muted { background: #edf2f7; color: var(--rc-text-muted); }
+.rca-wrap .rca-pill-warn { background: #feebc8; color: var(--rc-warn); }
+.rca-wrap .rca-pill-danger { background: #fed7d7; color: var(--rc-danger-text); }
+.rca-wrap .rca-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 700;
+    line-height: 1.35;
+    white-space: nowrap;
+    border: 1px solid transparent;
+}
+.rca-wrap .rca-badge-warn { background: #fff; color: var(--rc-warn); border-color: var(--rc-warn-border); }
+.rca-wrap .rca-badge-danger { background: #fff; color: var(--rc-danger-text); border-color: var(--rc-danger-border); }
+.rca-wrap .rca-empty { margin: 0; padding: 12px 16px; font-size: 13px; color: var(--rc-text-subtle); }
+.rca-wrap .rca-note {
+    margin: 0 0 14px;
+    padding: 10px 14px;
+    background: var(--rc-surface);
+    border: 1px solid var(--rc-border);
+    border-radius: var(--rc-radius-sm);
+    font-size: 13px;
+    color: var(--rc-text-muted);
+    line-height: 1.45;
+}
+.rca-wrap .rca-stat-card {
+    display: inline-flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 240px;
+    max-width: 100%;
+    padding: 16px 20px;
+    background: var(--rc-bg);
+    border: 1px solid var(--rc-border);
+    border-radius: var(--rc-radius);
+    box-shadow: var(--rc-shadow-sm);
+}
+.rca-wrap .rca-stat-label {
+    font-size: 11.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--rc-text-subtle);
+}
+.rca-wrap .rca-stat-value {
+    font-size: 24px;
+    font-weight: 700;
+    color: var(--rc-text);
+    line-height: 1.2;
+    font-variant-numeric: tabular-nums;
+}
+.rca-wrap .rca-stat-sub { font-size: 12.5px; color: var(--rc-text-muted); }
+.rca-wrap .rca-table-wrap { width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.rca-wrap .rca-table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 0;
+    font-size: 13px;
+    background: var(--rc-bg);
+}
+.rca-wrap .rca-table th, .rca-wrap .rca-table td {
+    padding: 8px 12px;
+    text-align: left;
+    vertical-align: middle;
+    border-top: 1px solid var(--rc-border);
+    color: var(--rc-text);
+    line-height: 1.38;
+}
+.rca-wrap .rca-table thead th {
+    border-top: 0;
+    border-bottom: 1px solid var(--rc-border);
+    background: #fbfdff;
+    font-size: 11.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--rc-text-muted);
+    white-space: nowrap;
+}
+.rca-wrap .rca-table tbody tr:first-child td { border-top: 0; }
+.rca-wrap .rca-table tbody tr:nth-child(even) td { background: #fafcfe; }
+.rca-wrap .rca-table tbody tr:hover td { background: var(--rc-surface-hover); }
+.rca-wrap .rca-table th.rca-col-check, .rca-wrap .rca-table td.rca-col-check {
+    width: 48px;
+    text-align: center;
+    padding-left: 8px;
+    padding-right: 8px;
+}
+.rca-wrap .rca-table td input[type="checkbox"],
+.rca-wrap .rca-confirm input[type="checkbox"] {
+    -webkit-appearance: none;
+    appearance: none;
+    display: inline-block;
+    flex: 0 0 auto;
+    width: 16px;
+    height: 16px;
+    margin: 0;
+    padding: 0;
+    vertical-align: middle;
+    background-color: #ffffff;
+    background-position: center;
+    background-repeat: no-repeat;
+    background-size: 12px 12px;
+    border: 1.5px solid var(--rc-border-strong);
+    border-radius: 4px;
+    line-height: 1;
+    cursor: pointer;
+    transition: background-color 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease;
+}
+.rca-wrap .rca-confirm input[type="checkbox"] { margin: 1px 0 0; }
+.rca-wrap .rca-table td input[type="checkbox"]:hover,
+.rca-wrap .rca-confirm input[type="checkbox"]:hover { border-color: var(--rc-border-hover); }
+.rca-wrap .rca-table td input[type="checkbox"]:focus,
+.rca-wrap .rca-confirm input[type="checkbox"]:focus { outline: none; }
+.rca-wrap .rca-table td input[type="checkbox"]:focus-visible,
+.rca-wrap .rca-confirm input[type="checkbox"]:focus-visible {
+    outline: 2px solid var(--rc-primary);
+    outline-offset: 2px;
+}
+.rca-wrap .rca-table td input[type="checkbox"]:checked,
+.rca-wrap .rca-confirm input[type="checkbox"]:checked {
+    background-color: var(--rc-primary);
+    border-color: var(--rc-primary);
+    background-image: var(--rc-check-svg);
+}
+.rca-wrap .rca-table td input[type="checkbox"]:checked:hover,
+.rca-wrap .rca-confirm input[type="checkbox"]:checked:hover {
+    background-color: var(--rc-primary-hover);
+    border-color: var(--rc-primary-hover);
+}
+.rca-wrap .rca-card-warn .rca-table td input[type="checkbox"]:checked,
+.rca-wrap .rca-card-warn .rca-confirm input[type="checkbox"]:checked,
+.rca-wrap .rca-action-warn .rca-confirm input[type="checkbox"]:checked {
+    background-color: var(--rc-warn-bar);
+    border-color: var(--rc-warn-bar);
+}
+.rca-wrap .rca-card-warn .rca-table td input[type="checkbox"]:checked:hover,
+.rca-wrap .rca-card-warn .rca-confirm input[type="checkbox"]:checked:hover,
+.rca-wrap .rca-action-warn .rca-confirm input[type="checkbox"]:checked:hover {
+    background-color: var(--rc-warn);
+    border-color: var(--rc-warn);
+}
+.rca-wrap .rca-card-danger .rca-table td input[type="checkbox"]:checked,
+.rca-wrap .rca-card-danger .rca-confirm input[type="checkbox"]:checked,
+.rca-wrap .rca-action-danger .rca-confirm input[type="checkbox"]:checked {
+    background-color: var(--rc-danger);
+    border-color: var(--rc-danger);
+}
+.rca-wrap .rca-card-danger .rca-table td input[type="checkbox"]:checked:hover,
+.rca-wrap .rca-card-danger .rca-confirm input[type="checkbox"]:checked:hover,
+.rca-wrap .rca-action-danger .rca-confirm input[type="checkbox"]:checked:hover {
+    background-color: var(--rc-danger-hover);
+    border-color: var(--rc-danger-hover);
+}
+.rca-wrap .rca-card-foot {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px 14px;
+    padding: 11px 16px;
+    background: var(--rc-surface);
+    border-top: 1px solid var(--rc-border);
+}
+.rca-wrap .rca-card-warn .rca-card-foot { background: var(--rc-warn-bg); border-top-color: var(--rc-warn-border); }
+.rca-wrap .rca-card-danger .rca-card-foot { background: var(--rc-danger-bg); border-top-color: var(--rc-danger-border); }
+.rca-wrap .rca-foot-extra {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+    flex: 1 1 260px;
+    min-width: 0;
+    font-size: 13px;
+    color: var(--rc-text-muted);
+}
+.rca-wrap .rca-foot-extra p { margin: 0; flex: 1 1 100%; font-size: 12.5px; color: var(--rc-text-muted); }
+.rca-wrap .rca-action-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px 14px;
+    padding: 11px 16px;
+    margin: 0 0 16px;
+    background: var(--rc-bg);
+    border: 1px solid var(--rc-border);
+    border-radius: var(--rc-radius);
+    box-shadow: var(--rc-shadow-sm);
+}
+.rca-wrap .rca-action-warn { background: var(--rc-warn-bg); border-color: var(--rc-warn-border); border-left: 3px solid var(--rc-warn-bar); }
+.rca-wrap .rca-action-danger { background: var(--rc-danger-bg); border-color: var(--rc-danger-border); border-left: 3px solid var(--rc-danger); }
+.rca-wrap .rca-confirm {
+    display: inline-flex;
+    align-items: flex-start;
+    gap: 8px;
+    margin: 0;
+    max-width: 100%;
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--rc-text);
+    cursor: pointer;
+    line-height: 1.38;
+}
+.rca-wrap .rca-select,
+.rca-wrap .rca-input {
+    display: inline-block;
+    width: auto;
+    max-width: 100%;
+    min-height: 32px;
+    height: auto;
+    padding: 5px 9px;
+    margin: 2px 0;
+    font-family: inherit;
+    font-size: 12.5px;
+    line-height: 1.35;
+    color: var(--rc-text);
+    background-color: #ffffff;
+    border: 1px solid var(--rc-border-strong);
+    border-radius: var(--rc-radius-sm);
+    box-shadow: none;
+    vertical-align: middle;
+}
+.rca-wrap .rca-select:hover,
+.rca-wrap .rca-input:hover { border-color: var(--rc-border-hover); }
+.rca-wrap .rca-input-num { width: 80px; font-variant-numeric: tabular-nums; }
+.rca-wrap .rca-select:focus,
+.rca-wrap .rca-input:focus {
+    outline: none;
+    border-color: var(--rc-primary);
+    box-shadow: 0 0 0 3px rgba(43, 108, 176, 0.16);
+}
+.rca-wrap .rca-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 1.25;
+    padding: 7px 14px;
+    min-height: 34px;
+    border-radius: var(--rc-radius-sm);
+    border: 1px solid transparent;
+    cursor: pointer;
+    text-decoration: none;
+    text-align: center;
+    white-space: nowrap;
+    margin-left: auto;
+    transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+.rca-wrap .rca-btn:focus-visible { outline: 2px solid var(--rc-primary); outline-offset: 2px; }
+.rca-wrap .rca-btn-primary { background: var(--rc-primary); border-color: var(--rc-primary); color: #ffffff; }
+.rca-wrap .rca-btn-primary:hover { background: var(--rc-primary-hover); border-color: var(--rc-primary-hover); color: #ffffff; }
+.rca-wrap .rca-btn-secondary { background: #ffffff; border-color: var(--rc-border-strong); color: var(--rc-text); }
+.rca-wrap .rca-btn-secondary:hover { background: var(--rc-surface-hover); border-color: var(--rc-border-hover); color: var(--rc-text); }
+.rca-wrap .rca-btn-warn { background: var(--rc-warn-bar); border-color: var(--rc-warn-bar); color: #ffffff; }
+.rca-wrap .rca-btn-warn:hover { background: var(--rc-warn); border-color: var(--rc-warn); color: #ffffff; }
+.rca-wrap .rca-btn-danger { background: var(--rc-danger); border-color: var(--rc-danger); color: #ffffff; }
+.rca-wrap .rca-btn-danger:hover { background: var(--rc-danger-hover); border-color: var(--rc-danger-hover); color: #ffffff; }
+@media (max-width: 640px) {
+    .rca-wrap .rca-tabs { flex-wrap: wrap; gap: 4px; padding-bottom: 6px; }
+    .rca-wrap .rca-tabs a { margin-bottom: 0; padding: 8px 10px; font-size: 13px; border-radius: var(--rc-radius-sm); border: 1px solid transparent; border-bottom-width: 2px; }
+    .rca-wrap .rca-tabs a.rca-active { border-color: var(--rc-primary-border); border-bottom-color: var(--rc-primary); }
+    .rca-wrap .rca-card-head { padding: 10px 12px; }
+    .rca-wrap .rca-card-foot, .rca-wrap .rca-action-bar { flex-direction: column; align-items: stretch; padding: 11px 12px; }
+    .rca-wrap .rca-foot-extra { flex-basis: auto; }
+    .rca-wrap .rca-btn { width: 100%; margin-left: 0; min-height: 40px; white-space: normal; }
+    .rca-wrap .rca-foot-extra .rca-select { width: 100%; }
+    .rca-wrap .rca-stat-card { display: flex; width: 100%; }
+    .rca-wrap .rca-table th, .rca-wrap .rca-table td { padding: 7px 9px; font-size: 12.5px; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .rca-wrap *, .rca-wrap *::before, .rca-wrap *::after { transition: none !important; animation: none !important; }
+}
+</style>
+CSS;
+}
+
+/** Tom visual da ação: separa exclusão/risco de cobrança duplicada e ações de impacto financeiro das comuns. */
+function seixastecrc_tom(string $acao): string
+{
+    return match ($acao) {
+        'cliente_excluir', 'operacao_liberar', 'importacao_descartar' => 'danger',
+        'cliente_esquecer', 'dominio_mover', 'movimento_liberar', 'recorrente_dominio', 'recorrente_produto', 'operacao_confirmar', 'servico_desvincular', 'servico_vincular', 'importacao_retomar' => 'warn',
+        default => '',
+    };
+}
+
 function seixastecrc_aviso(string $tipo, string $texto): string
 {
-    return '<div class="alert alert-' . $tipo . '">' . seixastecrc_e($texto) . '</div>';
+    $icone = match ($tipo) {
+        'success' => '<circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>',
+        'danger' => '<circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/>',
+        'warning' => '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
+        default => '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>',
+    };
+    $role = in_array($tipo, ['danger', 'warning'], true) ? 'alert' : 'status';
+    return '<div class="rca-alert rca-alert-' . seixastecrc_e($tipo) . '" role="' . $role . '">'
+        . '<svg class="rca-alert-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' . $icone . '</svg>'
+        . '<div class="rca-alert-body">' . seixastecrc_e($texto) . '</div></div>';
 }
 
 function seixastecrc_dia($timestamp): string
@@ -324,51 +782,66 @@ function seixastecrc_dia($timestamp): string
 /** $linhas: id => [marcado, célula, ...]; marcado nulo não oferece seleção. Células são texto, ou ['html' => ...] já escapado. */
 function seixastecrc_tabela(string $titulo, string $acao, string $botao, array $colunas, array $linhas, string $extra = ''): void
 {
-    echo '<h3>' . seixastecrc_e($titulo) . '</h3>';
+    $tom = seixastecrc_tom($acao);
+    $qtd = count($linhas);
+    $selo = $tom === 'danger' ? '<span class="rca-badge rca-badge-danger">Ação crítica</span>'
+        : ($tom === 'warn' ? '<span class="rca-badge rca-badge-warn">Atenção</span>' : '');
+    $classeCard = 'rca-card' . ($tom ? " rca-card-$tom" : '');
+    $classePill = 'rca-pill' . ($qtd === 0 ? ' rca-pill-muted' : ($tom ? " rca-pill-$tom" : ''));
+    $classeBtn = 'rca-btn ' . ($tom === 'danger' ? 'rca-btn-danger' : ($tom === 'warn' ? 'rca-btn-warn' : 'rca-btn-primary'));
+
+    echo '<section class="' . $classeCard . '"><div class="rca-card-head"><div class="rca-card-title-wrap"><h3 class="rca-card-title">' . seixastecrc_e($titulo) . '</h3><span class="' . $classePill . '">' . $qtd . '</span></div>' . $selo . '</div>';
     if (!$linhas) {
-        echo '<p>Nada a fazer.</p>';
+        echo '<p class="rca-empty">Nada a fazer.</p></section>';
         return;
     }
     echo '<form method="post">' . generate_token() . '<input type="hidden" name="acao" value="' . $acao . '">';
-    echo '<table class="table table-striped table-condensed"><thead><tr><th scope="col">Usar</th>';
+    echo '<div class="rca-table-wrap"><table class="rca-table"><thead><tr><th scope="col" class="rca-col-check">Usar</th>';
     foreach ($colunas as $c) {
         echo '<th scope="col">' . seixastecrc_e($c) . '</th>';
     }
     echo '</tr></thead><tbody>';
     foreach ($linhas as $id => $celulas) {
         $marcado = array_shift($celulas);
-        echo '<tr><td>' . ($marcado === null ? '-' : '<input type="checkbox" name="itens[]" value="' . seixastecrc_e($id) . '" aria-label="Selecionar ' . seixastecrc_e(seixastecrc_sem_marca((string) $id)) . '"' . ($marcado ? ' checked' : '') . '>') . '</td>';
+        echo '<tr><td class="rca-col-check">' . ($marcado === null ? '-' : '<input type="checkbox" name="itens[]" value="' . seixastecrc_e($id) . '" aria-label="Selecionar ' . seixastecrc_e(seixastecrc_sem_marca((string) $id)) . '"' . ($marcado ? ' checked' : '') . '>') . '</td>';
         foreach ($celulas as $c) {
             echo '<td>' . (is_array($c) ? $c['html'] : seixastecrc_e($c)) . '</td>';
         }
         echo '</tr>';
     }
-    echo "</tbody></table>$extra <button type=\"submit\" class=\"btn btn-primary\">" . seixastecrc_e($botao) . '</button></form>';
+    echo '</tbody></table></div><div class="rca-card-foot">';
+    if ($extra !== '') {
+        echo '<div class="rca-foot-extra">' . $extra . '</div>';
+    }
+    echo '<button type="submit" class="' . $classeBtn . '">' . seixastecrc_e($botao) . '</button></div></form></section>';
 }
 
 function seixastecrc_confirmo(string $texto): string
 {
-    return '<label><input type="checkbox" name="confirmo" value="1"> ' . seixastecrc_e($texto) . '</label>';
+    return '<label class="rca-confirm"><input type="checkbox" name="confirmo" value="1"> <span>' . seixastecrc_e($texto) . '</span></label>';
 }
 
 /** Quantas das cobranças mais novas ainda não viraram renovação. */
 function seixastecrc_a_renovar(string $id, bool $tem): array|string
 {
-    return $tem ? ['html' => '<input type="number" min="0" name="renovar[' . seixastecrc_e($id) . ']" class="form-control input-inline" style="width:80px" aria-label="Cobranças ainda não renovadas">'] : '-';
+    return $tem ? ['html' => '<input type="number" min="0" name="renovar[' . seixastecrc_e($id) . ']" class="form-control input-inline rca-input rca-input-num" aria-label="Cobranças ainda não renovadas">'] : '-';
 }
 
 function seixastecrc_acao(string $acao, string $botao, string $confirmacao = ''): void
 {
-    echo '<form method="post" style="margin:15px 0">' . generate_token() . '<input type="hidden" name="acao" value="' . $acao . '">';
+    $tom = seixastecrc_tom($acao);
+    $classeForm = 'rca-action-bar' . ($tom ? " rca-action-$tom" : '');
+    $classeBtn = 'rca-btn ' . ($tom === 'danger' ? 'rca-btn-danger' : ($tom === 'warn' ? 'rca-btn-warn' : 'rca-btn-secondary'));
+    echo '<form method="post" class="' . $classeForm . '">' . generate_token() . '<input type="hidden" name="acao" value="' . $acao . '">';
     if ($confirmacao !== '') {
-        echo seixastecrc_confirmo($confirmacao) . ' ';
+        echo seixastecrc_confirmo($confirmacao);
     }
-    echo '<button type="submit" class="btn btn-default">' . seixastecrc_e($botao) . '</button></form>';
+    echo '<button type="submit" class="' . $classeBtn . '">' . seixastecrc_e($botao) . '</button></form>';
 }
 
 function seixastecrc_lista(string $nome, array $opcoes, string $rotulo): string
 {
-    $h = '<select name="' . seixastecrc_e($nome) . '" class="form-control input-inline" aria-label="' . seixastecrc_e($rotulo) . '">';
+    $h = '<select name="' . seixastecrc_e($nome) . '" class="form-control input-inline rca-select" aria-label="' . seixastecrc_e($rotulo) . '">';
     foreach ($opcoes as $valor => $texto) {
         $h .= '<option value="' . seixastecrc_e($valor) . '">' . seixastecrc_e($texto) . '</option>';
     }
@@ -392,11 +865,11 @@ function seixastecrc_aba_inicio(Api $api): void
     $api->get('customers/search.json', ['no-of-records' => 10, 'page-no' => 1]);
     echo seixastecrc_aviso('success', 'Conexão com a ResellerClub em funcionamento.');
     if (!Rc::ligado('saldo')) {
-        echo '<p>Consulta de saldo desligada na configuração do addon.</p>';
+        echo '<p class="rca-note">Consulta de saldo desligada na configuração do addon.</p>';
         return;
     }
     $s = Rotinas::saldo($api);
-    echo '<p>Saldo: <strong>' . seixastecrc_e(sprintf('%s %.2f', $s['moeda'], $s['valor'])) . '</strong> (bloqueado: ' . seixastecrc_e(sprintf('%.2f', $s['bloqueado'])) . ')</p>';
+    echo '<div class="rca-stat-card"><span class="rca-stat-label">Saldo</span><strong class="rca-stat-value">' . seixastecrc_e(sprintf('%s %.2f', $s['moeda'], $s['valor'])) . '</strong><span class="rca-stat-sub">bloqueado: ' . seixastecrc_e(sprintf('%.2f', $s['bloqueado'])) . '</span></div>';
 }
 
 function seixastecrc_aba_clientes(Api $api): void
@@ -484,14 +957,15 @@ function seixastecrc_aba_tlds(Api $api): void
     foreach ($p->promocoes() as $i => $x) {
         $linhas[] = '<tr><td>' . implode('</td><td>', array_map('seixastecrc_e', [$x['productkey'], $x['actiontype'] ?? '', $x['period'] ?? '', $x['customerprice'] ?? '', seixastecrc_dia($x['endtime'] ?? null)])) . '</td></tr>';
     }
-    echo '<h3>Promoções vigentes</h3>' . ($linhas ? '<table class="table table-condensed"><tr><th scope="col">Produto</th><th scope="col">Ação</th><th scope="col">Período</th><th scope="col">Preço ao cliente</th><th scope="col">Até</th></tr>' . implode('', $linhas) . '</table>' : '<p>Nenhuma.</p>');
+    echo '<section class="rca-card"><div class="rca-card-head"><div class="rca-card-title-wrap"><h3 class="rca-card-title">Promoções vigentes</h3><span class="rca-pill' . ($linhas ? '' : ' rca-pill-muted') . '">' . count($linhas) . '</span></div></div>'
+        . ($linhas ? '<div class="rca-table-wrap"><table class="rca-table"><thead><tr><th scope="col">Produto</th><th scope="col">Ação</th><th scope="col">Período</th><th scope="col">Preço ao cliente</th><th scope="col">Até</th></tr></thead><tbody>' . implode('', $linhas) . '</tbody></table></div>' : '<p class="rca-empty">Nenhuma.</p>') . '</section>';
 
     $linhas = [];
     foreach ($p->tldsForaDoWhmcs() as $tld => $x) {
         $anos = Rc::anosPadrao($tld);
         $linhas[seixastecrc_marca($tld, $x)] = [false, ".$tld", $anos, sprintf('%.2f', $x['register'][$anos]), sprintf('%.2f', $x['renew'][$anos]), isset($x['transfer'][$anos]) ? sprintf('%.2f', $x['transfer'][$anos]) : '-'];
     }
-    echo '<p>O TLD nasce só com o menor período e sem proteção de identidade. Confira no painel os anos permitidos e se o TLD aceita a proteção antes de ligar o resto em Configurações.</p>';
+    echo '<p class="rca-note">O TLD nasce só com o menor período e sem proteção de identidade. Confira no painel os anos permitidos e se o TLD aceita a proteção antes de ligar o resto em Configurações.</p>';
     if ($p->semPrecoInicial) {
         echo seixastecrc_aviso('info', 'Sem preço na ResellerClub para o menor período (2 anos no .ai, 1 nos demais), por isso fora da lista abaixo. Cadastre o preço no painel ou crie o TLD à mão: .' . implode(', .', $p->semPrecoInicial));
     }
@@ -558,7 +1032,7 @@ function seixastecrc_aba_servicos(Api $api): void
             $destinos ? ['html' => seixastecrc_lista("destino[$id]", $destinos, 'Destino') . ' ' . seixastecrc_lista("ciclo[$id]", array_combine(array_keys(Rc::CICLOS), ['Mensal', 'Trimestral', 'Semestral', 'Anual', 'Bienal', 'Trienal']), 'Ciclo do novo serviço')
                     . ($x['planos'] ? ' ' . seixastecrc_lista("plano[$id]", ['' => 'Plano atual do pedido na ResellerClub'] + array_combine($x['planos'], array_map(fn($p) => "Plano $p", $x['planos'])), 'Plano atual do pedido na ResellerClub') : '')]
                 : ($x['cliente'] ? 'crie antes o produto desta família' : 'importe ou confirme o cliente antes'),
-            Rc::ehEmail($x['familia']) ? ['html' => '<input type="number" min="1" name="contas[' . (int) $id . ']" class="form-control input-inline" style="width:80px" aria-label="Contas atuais">']
+            Rc::ehEmail($x['familia']) ? ['html' => '<input type="number" min="1" name="contas[' . (int) $id . ']" class="form-control input-inline rca-input rca-input-num" aria-label="Contas atuais">']
                 : (str_starts_with($x['familia'], 'cloudsites/') ? ['html' => seixastecrc_lista("adicionais[$id]", ['' => 'Informe'] + Pedidos::ADICIONAIS_ATUAIS, 'Adicionais atuais')] : '-'),
             seixastecrc_a_renovar((string) $id, (bool) array_filter($x['faturas']))];
     }

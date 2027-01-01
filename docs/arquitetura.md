@@ -1,7 +1,7 @@
 ---
 title: Arquitetura do addon SeixasTec ResellerClub
 date: 2026-12-29
-versao: 1.3.0
+versao: 1.3.1
 tags: [whmcs, resellerclub, arquitetura]
 ---
 # Arquitetura

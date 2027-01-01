@@ -1,8 +1,8 @@
 ---
 title: Addon SeixasTec ResellerClub para WHMCS
 date: 2026-12-29
-versao: 1.3.0
-status: 1.2.0 instalada em produção; 1.3.0 testada só com API simulada; criar caixa com sucesso, senhas e renovação ainda sem teste na API real
+versao: 1.3.1
+status: 1.3.1 em produção; compra e encerramento corrigidos na 1.3.0 testados só com API simulada; criar caixa com sucesso, senhas e renovação ainda sem teste na API real
 tags: [whmcs, resellerclub, addon]
 ---
 # Addon SeixasTec ResellerClub
@@ -100,14 +100,14 @@ Requisitos: PHP 8.1 ou superior e registrador ResellerClub ativo no WHMCS, com c
 O zip não fica no repositório. Gere-o a partir da tag, já com o que vai para o servidor:
 
 ```bash
-git archive --format=zip -o seixastecrc-1.3.0.zip v1.3.0 modules README.md
+git archive --format=zip -o seixastecrc-1.3.1.zip v1.3.1 modules README.md
 ```
 
 ```bash
 # No servidor do WHMCS. Ajuste os três valores.
 WHMCS=/home/USUARIO/public_html/billing
 BANCO=NOME_DO_BANCO
-PACOTE=/root/seixastecrc-1.3.0.zip
+PACOTE=/root/seixastecrc-1.3.1.zip
 
 set -euo pipefail
 php -v | head -1
@@ -135,7 +135,7 @@ Depois, no WHMCS: Configuration > System Settings > Addon Modules, ative **Seixa
 
 ## Atualização
 
-Para quem já tem o addon instalado. Não desative o addon: a troca é só de arquivos, e da 1.2.0 para a 1.3.0 não há mudança no banco. Gere o zip como na instalação.
+Para quem já tem o addon instalado. Não desative o addon: a troca é só de arquivos, e da 1.2.0 ou da 1.3.0 para a 1.3.1 não há mudança no banco. Gere o zip como na instalação.
 
 `GUARDA` precisa ficar no mesmo sistema de arquivos do WHMCS e fora da pasta pública do site. As duas versões são preparadas e conferidas ali; se algo falhar até esse ponto, o site não foi tocado. A troca só move pastas.
 
@@ -143,7 +143,7 @@ Para quem já tem o addon instalado. Não desative o addon: a troca é só de ar
 # No servidor do WHMCS, como root e na mesma sessão. Ajuste os três valores.
 WHMCS=/home/USUARIO/public_html/billing
 GUARDA=/home/USUARIO
-PACOTE=/root/seixastecrc-1.3.0.zip
+PACOTE=/root/seixastecrc-1.3.1.zip
 TROCA="$GUARDA/seixastecrc-troca-$(date +%Y%m%d-%H%M%S)"
 echo "Pasta desta troca: $TROCA"
 
@@ -163,7 +163,7 @@ mkdir -m 700 "$TROCA"
 unzip -tq "$PACOTE"
 unzip -q "$PACOTE" 'modules/*' -d "$TROCA/nova"
 test -f "$TROCA/nova/modules/servers/seixastecrc/seixastecrc.php"
-grep "'version' => '1.3.0'" "$TROCA/nova/modules/addons/seixastecrc/seixastecrc.php" # a versão do pacote
+grep "'version' => '1.3.1'" "$TROCA/nova/modules/addons/seixastecrc/seixastecrc.php" # a versão do pacote
 chown -R --reference="$WHMCS/configuration.php" "$TROCA/nova/modules"
 
 # 3. Copiar e conferir a versão atual
